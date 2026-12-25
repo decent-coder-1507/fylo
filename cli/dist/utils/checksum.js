@@ -1,30 +1,21 @@
+import crypto from "crypto";
 import fs from "fs";
-import { blake3 } from "@noble/hashes/blake3.js";
-import { bytesToHex } from "@noble/hashes/utils.js";
-/**
- * Generates a BLAKE3 checksum for a file on disk.
- * Uses streams to process the file in chunks, ensuring memory efficiency for large files.
- *
- * @param filePath - Path to the file on disk
- * @returns Promise<string> - The hex digest of the BLAKE3 hash
- */
+import { createBLAKE3 } from "hash-wasm";
+/** The BLAKE3 checksum of a file on disk, the same one the server records. */
 export async function generateBlake3(filePath) {
-    return new Promise((resolve, reject) => {
-        const hasher = blake3.create();
-        const stream = fs.createReadStream(filePath);
-        stream.on("data", (chunk) => {
-            if (typeof chunk === "string") {
-                hasher.update(new TextEncoder().encode(chunk));
-            }
-            else {
-                hasher.update(chunk);
-            }
-        });
-        stream.on("end", () => {
-            resolve(bytesToHex(hasher.digest()));
-        });
-        stream.on("error", (error) => {
-            reject(error);
-        });
-    });
+    const hasher = (await createBLAKE3()).init();
+    for await (const chunk of fs.createReadStream(filePath)) {
+        hasher.update(chunk);
+    }
+    return hasher.digest("hex");
+}
+/** Older versions recorded SHA-256 for large files and newer ones record BLAKE3, so accept either. */
+export async function matchesChecksum(filePath, checksum) {
+    const blake3 = (await createBLAKE3()).init();
+    const sha256 = crypto.createHash("sha256");
+    for await (const chunk of fs.createReadStream(filePath)) {
+        blake3.update(chunk);
+        sha256.update(chunk);
+    }
+    return blake3.digest("hex") === checksum || sha256.digest("hex") === checksum;
 }

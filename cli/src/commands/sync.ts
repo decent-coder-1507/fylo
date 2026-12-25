@@ -1,10 +1,11 @@
 import { Command } from "commander";
-import { api } from "../api/api-client.js";
+import { api, packedOriginal } from "../api/api-client.js";
 import fs from "fs";
 import path from "path";
 import readline from "readline";
 import { generateBlake3 } from "../utils/checksum.js";
 import { logger } from "../utils/logger.js";
+import { findFolderByName } from "./restore.js";
 import {
     formatBytes,
     getGitCommit,
@@ -39,10 +40,12 @@ async function confirmAction(query: string): Promise<boolean> {
         output: process.stdout,
     });
     return new Promise((resolve) => {
+        // Without a terminal there is no answer, so treat a closed input as "no"
+        rl.on("close", () => resolve(false));
         rl.question(query, (answer) => {
-            rl.close();
             const normalized = answer.trim().toLowerCase();
             resolve(normalized === "y" || normalized === "yes");
+            rl.close();
         });
     });
 }
@@ -56,6 +59,7 @@ export function registerSyncCommands(program: Command): void {
         .option("-d, --delete", "Delete remote files that do not exist locally")
         .option("--no-recursive", "Do not recurse into subdirectories")
         .option("--dry-run", "Show what files would be synced, skipped, or deleted without executing")
+        .option("--verify", "Also check that Telegram still holds unchanged files, and upload damaged ones again")
         .option("--yes", "Automatically confirm remote file deletions")
         // Developer Artifact Options for Uploads
         .option("--project <name>", "Developer project name")
@@ -85,8 +89,7 @@ export function registerSyncCommands(program: Command): void {
                     // Try to resolve folder name
                     const folderName = options.name || path.basename(resolvedLocalDir);
                     logger.info(`Resolving folder name: "${folderName}"...`);
-                    const folders = await api.listFolders();
-                    const existingFolder = folders.find((f: any) => f.name.toLowerCase() === folderName.toLowerCase());
+                    const existingFolder = await findFolderByName(folderName);
 
                     if (existingFolder) {
                         logger.info(`Found existing folder: "${existingFolder.name}" (ID: ${existingFolder.id})`);
@@ -160,7 +163,7 @@ export function registerSyncCommands(program: Command): void {
                 // 5. Differential comparison
                 const uploadsQueue: { filePath: string; relativePath: string; reason: string; size: number; oldFileIds: string[] }[] = [];
                 const matchedRemoteNames = new Set<string>();
-                let skipCount = 0;
+                const unchanged = new Map<string, (typeof uploadsQueue)[number]>();
 
                 logger.info("Comparing file checksums and sizes...");
                 for (const filePath of localFilePaths) {
@@ -171,12 +174,12 @@ export function registerSyncCommands(program: Command): void {
                     let remoteNameMatch = relativePath;
                     
                     if (!remoteFile) {
-                        remoteFile = newestRemoteFilesMap.get(relativePath + ".gz");
-                        if (remoteFile) remoteNameMatch = relativePath + ".gz";
-                    }
-                    if (!remoteFile) {
-                        remoteFile = newestRemoteFilesMap.get(relativePath + ".zip");
-                        if (remoteFile) remoteNameMatch = relativePath + ".zip";
+                        // Older versions stored text files as .gz. Any other .gz is a file of its own.
+                        const packed = newestRemoteFilesMap.get(relativePath + ".gz");
+                        if (packed && packedOriginal(packed)?.name === relativePath) {
+                            remoteFile = packed;
+                            remoteNameMatch = packed.name;
+                        }
                     }
 
                     if (!remoteFile) {
@@ -190,6 +193,7 @@ export function registerSyncCommands(program: Command): void {
                     } else {
                         matchedRemoteNames.add(remoteNameMatch);
 
+                        const oldFileIds = (allRemoteFilesGrouped.get(remoteNameMatch) || []).map((r: any) => r.id);
                         const localChecksum = await generateBlake3(filePath);
                         const remoteChecksum = remoteFile.uploadSession?.plan?.originalMetadata?.checksum || remoteFile.checksum;
 
@@ -206,9 +210,6 @@ export function registerSyncCommands(program: Command): void {
                                 reason = `Checksum changed (Local: ${localChecksum.slice(0, 8)}, Remote: ${remoteChecksum ? remoteChecksum.slice(0, 8) : "none"})`;
                             }
                             
-                            const oldFileRecords = allRemoteFilesGrouped.get(remoteNameMatch) || [];
-                            const oldFileIds = oldFileRecords.map((r: any) => r.id);
-
                             uploadsQueue.push({
                                 filePath,
                                 relativePath,
@@ -217,14 +218,31 @@ export function registerSyncCommands(program: Command): void {
                                 oldFileIds
                             });
                         } else {
-                            skipCount++;
+                            unchanged.set(remoteFile.id, {
+                                filePath, relativePath, reason: "The stored copy is damaged", size: localSize, oldFileIds
+                            });
                         }
                     }
                 }
 
+                if (options.verify) {
+                    logger.info(`Verifying ${unchanged.size} stored file(s)...`);
+                    const ids = [...unchanged.keys()];
+                    for (let i = 0; i < ids.length; i += 100) {
+                        for (const check of await api.checkFiles(ids.slice(i, i + 100))) {
+                            if (check.status !== "damaged" && check.status !== "missing") continue;
+                            uploadsQueue.push({ ...unchanged.get(check.id)!, reason: `The stored copy is ${check.status}: ${check.detail}` });
+                            unchanged.delete(check.id);
+                        }
+                    }
+                }
+                const skipCount = unchanged.size;
+
                 // 6. Detect deleted artifacts
                 const deleteQueue: { fileId: string; remoteName: string }[] = [];
                 for (const [remoteName, remoteFiles] of allRemoteFilesGrouped.entries()) {
+                    // Without recursion, subfolders were not looked at, so nothing is known about their files
+                    if (!isRecursive && remoteName.includes("/")) continue;
                     if (!matchedRemoteNames.has(remoteName)) {
                         for (const rFile of remoteFiles) {
                             deleteQueue.push({
@@ -248,6 +266,9 @@ export function registerSyncCommands(program: Command): void {
                     skipped: skipCount,
                     uploaded: [] as { file: string; size: number; id?: string; reason: string }[],
                     deleted: [] as { file: string; id: string }[],
+                    // Files that are only in the vault and were left there
+                    obsolete: [] as { file: string; id: string }[],
+                    failed: [] as { file: string; action: "upload" | "delete"; error: string }[],
                 };
 
                 if (uploadsQueue.length === 0 && deleteQueue.length === 0) {
@@ -304,6 +325,7 @@ export function registerSyncCommands(program: Command): void {
                                 }
                             }
                         } catch (uploadErr: any) {
+                            result.failed.push({ file: u.relativePath, action: "upload", error: uploadErr.message });
                             logger.error(`Failed to sync file "${u.relativePath}"`, uploadErr);
                         }
                     }
@@ -313,9 +335,7 @@ export function registerSyncCommands(program: Command): void {
                 if (deleteQueue.length > 0) {
                     if (!options.delete) {
                         logger.info(`\n⚠️ Note: ${deleteQueue.length} obsolete remote file(s) detected, but --delete flag was not specified. Skipping deletions.`);
-                        for (const d of deleteQueue) {
-                            result.deleted.push({ file: d.remoteName, id: d.fileId }); // Mark as deleted in dry/skipped metadata
-                        }
+                        result.obsolete = deleteQueue.map((d) => ({ file: d.remoteName, id: d.fileId }));
                     } else {
                         let proceedDelete = options.yes;
                         if (!proceedDelete) {
@@ -324,7 +344,8 @@ export function registerSyncCommands(program: Command): void {
                         }
 
                         if (!proceedDelete) {
-                            logger.info("Deletions skipped by user.");
+                            logger.info("Deletions were not confirmed, so nothing was deleted. Use --yes to delete without asking.");
+                            result.obsolete = deleteQueue.map((d) => ({ file: d.remoteName, id: d.fileId }));
                         } else {
                             logger.info("Executing deletions...");
                             for (const d of deleteQueue) {
@@ -334,6 +355,7 @@ export function registerSyncCommands(program: Command): void {
                                     logger.info(`  ✔ Deleted.`);
                                     result.deleted.push({ file: d.remoteName, id: d.fileId });
                                 } catch (delErr: any) {
+                                    result.failed.push({ file: d.remoteName, action: "delete", error: delErr.message });
                                     logger.error(`Failed to delete remote file "${d.remoteName}"`, delErr);
                                 }
                             }
@@ -341,8 +363,17 @@ export function registerSyncCommands(program: Command): void {
                     }
                 }
 
+                if (result.failed.length > 0) process.exitCode = 1;
                 logger.output(result, (res) => {
-                    console.log("\n✔ Synchronization completed successfully.");
+                    if (res.failed.length === 0) {
+                        console.log("\n✔ Synchronization completed successfully.");
+                        return;
+                    }
+                    console.log(`\nSynchronization is incomplete. ${res.failed.length} file(s) failed:`);
+                    for (const failure of res.failed) {
+                        console.log(`  ${failure.file} (${failure.action}): ${failure.error}`);
+                    }
+                    console.log("Run the same command again to retry them.");
                 });
             } catch (err: any) {
                 logger.fatal("Synchronization failed", err);

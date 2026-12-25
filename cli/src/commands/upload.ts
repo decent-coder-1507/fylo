@@ -4,6 +4,8 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import { execSync } from "child_process";
+import { createBLAKE3 } from "hash-wasm";
+import { generateBlake3 } from "../utils/checksum.js";
 import { logger } from "../utils/logger.js";
 
 export function formatBytes(bytes: number, decimals = 2) {
@@ -13,16 +15,6 @@ export function formatBytes(bytes: number, decimals = 2) {
     const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB'];
     const i = Math.floor(Math.log(bytes) / Math.log(k));
     return `${parseFloat((bytes / Math.pow(k, i)).toFixed(dm))} ${sizes[i]}`;
-}
-
-export async function calculateFileSha256(filePath: string): Promise<string> {
-    return new Promise((resolve, reject) => {
-        const hash = crypto.createHash("sha256");
-        const stream = fs.createReadStream(filePath);
-        stream.on("data", (chunk) => hash.update(chunk));
-        stream.on("end", () => resolve(hash.digest("hex")));
-        stream.on("error", (err) => reject(err));
-    });
 }
 
 // Git and package.json auto-detection helpers
@@ -73,6 +65,42 @@ export function getPackageMetadata(filePath: string): { name?: string; version?:
     } catch {
         return {};
     }
+}
+
+/**
+ * Sends the parts of a large file that the server does not have yet, then completes the session.
+ * Every part is read and hashed, so a file that changes during the upload is refused, not stored corrupt.
+ */
+async function sendChunks(filePath: string, session: any, checksum: string, indent: string): Promise<any> {
+    if (session.checksum && session.checksum !== checksum) {
+        throw new Error("The file has changed since this upload was started. Start a new upload");
+    }
+
+    const chunks = [...session.plan.chunks].sort((a: any, b: any) => a.index - b.index);
+    const sent = (await createBLAKE3()).init();
+    const fileHandle = fs.openSync(filePath, "r");
+    try {
+        for (const chunk of chunks) {
+            const buffer = Buffer.alloc(chunk.size);
+            const bytesRead = fs.readSync(fileHandle, buffer, 0, chunk.size, chunk.offset);
+            if (bytesRead !== chunk.size) throw new Error("The file changed while it was being uploaded. Try again");
+            sent.update(buffer);
+
+            if (chunk.status === "completed") {
+                logger.info(`${indent}Chunk ${chunk.index + 1}/${chunks.length} already uploaded. Skipping.`);
+                continue;
+            }
+            logger.info(`${indent}Uploading Chunk ${chunk.index + 1}/${chunks.length} (${formatBytes(chunk.size)})...`);
+            const chunkChecksum = crypto.createHash("sha256").update(buffer).digest("hex");
+            await api.uploadChunk(session.id, chunk.index, buffer, chunkChecksum);
+        }
+    } finally {
+        fs.closeSync(fileHandle);
+    }
+
+    if (sent.digest("hex") !== checksum) throw new Error("The file changed while it was being uploaded. Try again");
+    logger.info(`${indent}Verifying overall upload integrity and completing session...`);
+    return api.verifySession(session.id);
 }
 
 /**
@@ -147,9 +175,9 @@ export function registerUploadCommands(program: Command): void {
                 let session: any = null;
                 let finalSessionId = options.session;
 
-                // 1. Calculate overall file checksum (SHA-256)
+                // 1. Calculate overall file checksum (BLAKE3, the same hash the server and `sync` use)
                 logger.info("Calculating file integrity checksum...");
-                const fileChecksum = await calculateFileSha256(filePath);
+                const fileChecksum = await generateBlake3(filePath);
                 logger.info(`Checksum: ${fileChecksum}`);
 
                 // 2. Retrieve or create Upload Session
@@ -179,35 +207,7 @@ export function registerUploadCommands(program: Command): void {
                     };
                 } else if (session && session.isChunked && session.plan && session.plan.chunks) {
                     logger.info(`Resumable Chunked Transfer detected (${session.totalChunks} chunks).`);
-                    const chunks = session.plan.chunks;
-                    const fileHandle = fs.openSync(filePath, "r");
-
-                    try {
-                        for (let i = 0; i < chunks.length; i++) {
-                            const chunk = chunks[i];
-                            
-                            // Check if this chunk is already completed (resumability!)
-                            if (chunk.status === "completed") {
-                                logger.info(`  Chunk ${chunk.index + 1}/${chunks.length} already uploaded. Skipping.`);
-                                continue;
-                            }
-
-                            logger.info(`  Uploading Chunk ${chunk.index + 1}/${chunks.length} (${formatBytes(chunk.size)})...`);
-                            const buffer = Buffer.alloc(chunk.size);
-                            fs.readSync(fileHandle, buffer, 0, chunk.size, chunk.offset);
-
-                            // Calculate chunk-specific checksum for chunk integrity verification
-                            const chunkChecksum = crypto.createHash("sha256").update(buffer).digest("hex");
-
-                            // Upload the chunk with retry support (handled on backend)
-                            await api.uploadChunk(session.id, chunk.index, buffer, chunkChecksum);
-                        }
-                    } finally {
-                        fs.closeSync(fileHandle);
-                    }
-
-                    logger.info("Verifying overall upload integrity and completing session...");
-                    result = await api.verifySession(session.id);
+                    result = await sendChunks(filePath, session, fileChecksum, "  ");
                 } else {
                     // Falls back to direct upload
                     logger.info(`Streaming file contents to server...`);
@@ -381,8 +381,8 @@ export async function runUploadForFile(
     let session: any = null;
     let finalSessionId = typeof options.session === "string" ? options.session : undefined;
 
-    // Calculate file checksum (SHA-256)
-    const fileChecksum = await calculateFileSha256(filePath);
+    // Calculate file checksum (BLAKE3, the same hash the server and `sync` use)
+    const fileChecksum = await generateBlake3(filePath);
 
     if (options.session === false) {
         // Direct mode
@@ -404,29 +404,7 @@ export async function runUploadForFile(
         };
     } else if (session && session.isChunked && session.plan && session.plan.chunks) {
         logger.info(`    Resumable Chunked Transfer detected (${session.totalChunks} chunks).`);
-        const chunks = session.plan.chunks;
-        const fileHandle = fs.openSync(filePath, "r");
-
-        try {
-            for (let i = 0; i < chunks.length; i++) {
-                const chunk = chunks[i];
-                if (chunk.status === "completed") {
-                    logger.info(`      Chunk ${chunk.index + 1}/${chunks.length} already uploaded. Skipping.`);
-                    continue;
-                }
-
-                logger.info(`      Uploading Chunk ${chunk.index + 1}/${chunks.length} (${formatBytes(chunk.size)})...`);
-                const buffer = Buffer.alloc(chunk.size);
-                fs.readSync(fileHandle, buffer, 0, chunk.size, chunk.offset);
-                const chunkChecksum = crypto.createHash("sha256").update(buffer).digest("hex");
-                await api.uploadChunk(session.id, chunk.index, buffer, chunkChecksum);
-            }
-        } finally {
-            fs.closeSync(fileHandle);
-        }
-
-        logger.info("    Verifying overall upload integrity and completing session...");
-        result = await api.verifySession(session.id);
+        result = await sendChunks(filePath, session, fileChecksum, "      ");
     } else {
         logger.info(`    Streaming file contents to server...`);
         result = await api.uploadFile(filePath, folderId, finalSessionId, artifactMetadata, options.customFileName);

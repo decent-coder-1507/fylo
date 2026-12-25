@@ -4,6 +4,9 @@ import { registerConfigCommands } from "../commands/config.js";
 import { registerAuthCommands } from "../commands/auth.js";
 import { registerUploadCommands } from "../commands/upload.js";
 import { registerSyncCommands } from "../commands/sync.js";
+import { registerRestoreCommands } from "../commands/restore.js";
+import { registerDoctorCommand } from "../commands/doctor.js";
+import { registerIndexCommands } from "../commands/vault-index.js";
 import { logger } from "../utils/logger.js";
 const program = new Command();
 program
@@ -26,5 +29,8 @@ registerConfigCommands(program);
 registerAuthCommands(program);
 registerUploadCommands(program);
 registerSyncCommands(program);
+registerRestoreCommands(program);
+registerDoctorCommand(program);
+registerIndexCommands(program);
 // Parse CLI input arguments
 program.parse(process.argv);

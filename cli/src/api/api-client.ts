@@ -1,6 +1,8 @@
 import { getConfig } from "../config/config.js";
 import fs from "fs";
 import path from "path";
+import { Readable } from "stream";
+import { pipeline } from "stream/promises";
 
 export interface SessionResponse {
     id: string;
@@ -30,6 +32,35 @@ export interface FileResponse {
     createdAt: string;
 }
 
+export interface RemoteFile {
+    id: string;
+    name: string;
+    size: number | null;
+    checksum?: string | null;
+    folderId: string | null;
+    folder?: { name: string } | null;
+    createdAt: string;
+    uploadSession?: { plan?: any } | null;
+}
+
+export interface FileCheck {
+    id: string;
+    name: string;
+    folder: string | null;
+    status: "ok" | "unverified" | "compressed" | "missing" | "damaged";
+    detail?: string;
+}
+
+/** For a file an older version stored as .gz, the details of the file that was uploaded. Otherwise null. */
+export function packedOriginal(file: RemoteFile): { name: string; size: number; checksum?: string } | null {
+    const plan = file.uploadSession?.plan;
+    const original = plan?.originalMetadata;
+    const isPacked = plan?.compression?.algorithm === "gzip" && original?.name && file.name === `${original.name}.gz`;
+    return isPacked ? original : null;
+}
+
+const FILES_PER_PAGE = 200;
+
 class ApiClient {
     private getHeaders() {
         const config = getConfig();
@@ -46,6 +77,69 @@ class ApiClient {
         const base = config.apiUrl.endsWith("/") ? config.apiUrl.slice(0, -1) : config.apiUrl;
         const sub = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
         return `${base}${sub}`;
+    }
+
+    /** Sends a request and turns an error response into a readable error. */
+    private async request(endpoint: string, method = "GET", body?: string): Promise<Response> {
+        const res = await fetch(this.getApiUrl(endpoint), {
+            method,
+            headers: { ...(body !== undefined && { "Content-Type": "application/json" }), ...this.getHeaders() },
+            body,
+        });
+        if (!res.ok) {
+            const details = await res.json().catch(() => ({})) as { error?: string };
+            throw new Error(details.error || `Request failed (HTTP ${res.status})`);
+        }
+        return res;
+    }
+
+    /** Lists every file in a folder, or in the whole vault. Throws rather than return a partial list. */
+    public async listFiles(folderId?: string): Promise<RemoteFile[]> {
+        const files = new Map<string, RemoteFile>();
+        for (let page = 1; ; page++) {
+            const query = new URLSearchParams({ page: String(page), limit: String(FILES_PER_PAGE), ...(folderId && { folderId }) });
+            const { files: batch, pagination } = await (await this.request(`/files?${query}`)).json();
+            for (const file of batch) files.set(file.id, file);
+            if (page >= pagination.totalPages) {
+                if (files.size !== pagination.total) {
+                    throw new Error("The vault changed while its files were being listed. Try again");
+                }
+                return [...files.values()];
+            }
+        }
+    }
+
+    public async getFile(id: string): Promise<RemoteFile> {
+        return (await this.request(`/files/${encodeURIComponent(id)}`)).json();
+    }
+
+    /** Streams a file to disk. */
+    public async downloadFile(id: string, destination: string): Promise<void> {
+        const res = await this.request(`/files/${encodeURIComponent(id)}/download`);
+        await pipeline(res.body ? Readable.fromWeb(res.body as any) : Readable.from([]), fs.createWriteStream(destination));
+    }
+
+    /** Slow work answers 200 early to keep the connection open, so a failure can also be in the body. */
+    private async slowRequest(endpoint: string, body?: string): Promise<any> {
+        const result = await (await this.request(endpoint, "POST", body)).json() as any;
+        if (result.error) throw new Error(result.error);
+        return result;
+    }
+
+    public async checkFiles(ids: string[], deep = false): Promise<FileCheck[]> {
+        return this.slowRequest("/files/check", JSON.stringify({ ids, deep }));
+    }
+
+    public async repairFile(id: string): Promise<FileCheck> {
+        return this.slowRequest(`/files/${encodeURIComponent(id)}/repair`);
+    }
+
+    public async exportIndex(): Promise<string> {
+        return (await this.request("/index")).text();
+    }
+
+    public async importIndex(index: string): Promise<{ added: Record<string, number>; skipped: Record<string, number> }> {
+        return (await this.request("/index", "POST", index)).json();
     }
 
     /**
