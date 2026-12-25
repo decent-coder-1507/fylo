@@ -1,5 +1,6 @@
+import { Response } from "express";
 import prisma from "../../lib/db/prisma";
-import { downloadFileService } from "../files/files.service";
+import { streamFileService } from "../files/files.service";
 import { CreateShareLinkInput } from "./share.types";
 
 export const createShareLinkService = async (input: CreateShareLinkInput) => {
@@ -30,7 +31,8 @@ export const createShareLinkService = async (input: CreateShareLinkInput) => {
     return shareLink;
 };
 
-export const resolveShareLinkService = async (token: string) => {
+/** Sends a shared file. A download that fails on our side does not use up the link. */
+export const downloadSharedFileService = async (token: string, res: Response) => {
     const shareLink = await prisma.shareLink.findUnique({
         where: { token },
         include: { file: true }
@@ -50,16 +52,27 @@ export const resolveShareLinkService = async (token: string) => {
         throw new Error("Share link use limit reached");
     }
 
-    // Increment use count
-    await prisma.shareLink.update({
-        where: { id: shareLink.id },
+    // Claim the use first, so two visitors can't both take the last one
+    const claimed = await prisma.shareLink.updateMany({
+        where: { id: shareLink.id, ...(shareLink.maxUses !== null && { useCount: { lt: shareLink.maxUses } }) },
         data: { useCount: { increment: 1 } }
     });
+    if (claimed.count === 0) {
+        throw new Error("Share link use limit reached");
+    }
 
-    // Download file media from Telegram using existing downloadFileService
-    const fileData = await downloadFileService(shareLink.fileId);
-
-    return fileData;
+    try {
+        await streamFileService(shareLink.fileId, res);
+    } catch (error: any) {
+        const visitorLeft = error?.code === "ERR_STREAM_PREMATURE_CLOSE";
+        if (!visitorLeft) {
+            await prisma.shareLink.updateMany({
+                where: { id: shareLink.id },
+                data: { useCount: { decrement: 1 } }
+            });
+        }
+        throw error;
+    }
 };
 
 export const getShareLinkInfoService = async (token: string) => {

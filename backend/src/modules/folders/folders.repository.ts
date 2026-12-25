@@ -39,7 +39,7 @@ export const findFolderById = async (id: string) => {
                 },
                 include: {
                     uploadSession: true,
-                    aiProcessing: true,
+                    aiProcessing: { omit: { extractedText: true } },
                 }
             }
         }

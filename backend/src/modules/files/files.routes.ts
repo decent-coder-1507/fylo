@@ -1,5 +1,13 @@
 import { Router } from "express";
-import { listFilesController, downloadFileController, deleteFileController, searchFilesController } from "./files.controller";
+import {
+    listFilesController,
+    getFileController,
+    downloadFileController,
+    deleteFileController,
+    searchFilesController,
+    checkFilesController,
+    repairFileController,
+} from "./files.controller";
 import { 
     getFilePreviewController, 
     getFileThumbnailAssetController, 
@@ -14,7 +22,10 @@ router.use("/upload", uploadsRouter);
 
 router.get("/search", searchFilesController);
 router.get("/", listFilesController);
+router.post("/check", checkFilesController);
+router.get("/:id", getFileController);
 router.get("/:id/download", downloadFileController);
+router.post("/:id/repair", repairFileController);
 router.delete("/:id", deleteFileController);
 
 // File Preview Routes

@@ -1,52 +1,67 @@
+import { Response } from "express";
+import { Readable } from "stream";
+import { pipeline } from "stream/promises";
 import prisma from "../../lib/db/prisma";
 import { findFiles } from "./files.repository";
 import { ListFilesQuery } from "./files.types";
 import { globalAiService, globalVectorStore } from "../ai";
-import { Api } from "telegram";
-import bigInt from "big-integer";
 import { client } from "../../lib/telegram/client";
+import { findOwnMessages, readStoredFile, storedParts, StoredFile, telegramPeer, withStorage } from "../../lib/telegram/stored-file";
 
-
-export const downloadFileService = async (fileId: string) => {
-    const fileRecord = await prisma.file.findUnique({
-        where: { id: fileId },
-        include: { folder: true }
-    });
-
-    if (!fileRecord) {
+const getStoredFile = async (fileId: string) => {
+    const file = await prisma.file.findUnique({ where: { id: fileId }, include: withStorage });
+    if (!file) {
         throw new Error("File not found in database");
     }
+    return file;
+};
 
-    let target: any = "me";
-    if (fileRecord.folder) {
-        const folder = fileRecord.folder;
-        if (folder.accessHash) {
-            target = new Api.InputPeerChannel({
-                channelId: bigInt(folder.telegramId.toString()),
-                accessHash: bigInt(folder.accessHash),
-            });
-        } else {
-            target = bigInt(folder.telegramId.toString());
-        }
+/**
+ * Streams a file to the response one stored part at a time, waiting for slow clients.
+ * If a later part fails, the connection is closed so the client can tell the file is incomplete.
+ */
+export const streamFileService = async (fileId: string, res: Response, options?: { inline?: boolean }) => {
+    const file = await getStoredFile(fileId);
+    const parts = readStoredFile(file);
+
+    // Fetch the first part before sending headers, so a missing file is reported as an error
+    const first = await parts.next();
+    const length = storedParts(file).length > 1 ? file.size : first.done ? 0 : first.value.length;
+
+    const disposition = options?.inline ? "inline" : "attachment";
+    const encodedName = encodeURIComponent(file.name);
+    res.setHeader("Content-Disposition", `${disposition}; filename="${encodedName}"; filename*=UTF-8''${encodedName}`);
+    res.setHeader("Content-Type", file.mimeType || "application/octet-stream");
+    if (length !== null) {
+        res.setHeader("Content-Length", length);
     }
 
-    const messages = await client.getMessages(target, {
-        ids: [fileRecord.telegramMessageId],
-    });
+    await pipeline(Readable.from((async function* () {
+        if (first.done) return;
+        yield first.value;
+        yield* parts;
+    })()), res);
+};
 
-    const message = messages[0];
-
-    if (!message || !message.media) {
-        throw new Error("File media not found in Telegram");
+export const downloadFileService = async (fileId: string) => {
+    const file = await getStoredFile(fileId);
+    const parts: Buffer[] = [];
+    for await (const part of readStoredFile(file)) {
+        parts.push(part);
     }
-
-    const buffer = await client.downloadMedia(message);
 
     return {
-        buffer,
-        name: fileRecord.name,
-        mimeType: fileRecord.mimeType || "application/octet-stream",
+        buffer: Buffer.concat(parts),
+        name: file.name,
+        mimeType: file.mimeType || "application/octet-stream",
     };
+};
+
+export const getFileService = async (fileId: string) => {
+    return prisma.file.findUnique({
+        where: { id: fileId },
+        include: { folder: true, uploadSession: true },
+    });
 };
 
 export const listFilesService = async (query: ListFilesQuery) => {
@@ -73,42 +88,39 @@ export const listFilesService = async (query: ListFilesQuery) => {
     return await findFiles(resolvedQuery);
 };
 
-export const deleteFileService = async (fileId: string) => {
-    const fileRecord = await prisma.file.findUnique({
-        where: { id: fileId },
-        include: { folder: true, chunks: true }
+/**
+ * Deletes a file's messages from Telegram, except those another file in the same folder still uses.
+ * Deduplicated files share messages.
+ */
+export const deleteUnsharedMessages = async (file: StoredFile & { id: string; folderId: string | null; createdAt: Date }) => {
+    const recordedIds = storedParts(file).map((part) => part.messageId);
+    const sharing = await prisma.file.findMany({
+        where: {
+            id: { not: file.id },
+            folderId: file.folderId,
+            OR: [
+                { telegramMessageId: { in: recordedIds } },
+                { chunks: { some: { telegramMessageId: { in: recordedIds } } } },
+            ],
+        },
+        include: { chunks: true },
     });
-
-    if (!fileRecord) {
-        throw new Error("File not found in database");
-    }
-
-    let target: any = "me";
-    if (fileRecord.folder) {
-        const folder = fileRecord.folder;
-        if (folder.accessHash) {
-            target = new Api.InputPeerChannel({
-                channelId: bigInt(folder.telegramId.toString()),
-                accessHash: bigInt(folder.accessHash),
-            });
-        } else {
-            target = bigInt(folder.telegramId.toString());
-        }
-    }
-
-    const messageIds = [fileRecord.telegramMessageId];
-    if (fileRecord.chunks && fileRecord.chunks.length > 0) {
-        for (const chunk of fileRecord.chunks) {
-            messageIds.push(chunk.telegramMessageId);
-        }
-    }
+    const stillNeeded = new Set(sharing.flatMap(f => [f.telegramMessageId, ...f.chunks.map(c => c.telegramMessageId)]));
 
     try {
-        await client.deleteMessages(target, messageIds, { revoke: true });
-        console.log(`Successfully deleted ${messageIds.length} message(s) from Telegram for file: ${fileRecord.name}`);
+        const messageIds = (await findOwnMessages(file)).filter(id => !stillNeeded.has(id));
+        if (messageIds.length > 0) {
+            await client.deleteMessages(telegramPeer(file.folder), messageIds, { revoke: true });
+        }
+        console.log(`Successfully deleted ${messageIds.length} message(s) from Telegram for file: ${file.name}`);
     } catch (err) {
         console.warn(`⚠️ Failed to delete Telegram messages:`, err);
     }
+};
+
+export const deleteFileService = async (fileId: string) => {
+    const fileRecord = await getStoredFile(fileId);
+    await deleteUnsharedMessages(fileRecord);
 
     // Clean up vector embedding in Qdrant to ensure vector database consistency
     try {

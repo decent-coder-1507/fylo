@@ -76,13 +76,12 @@ export const findFiles = async (query: ListFilesQuery) => {
             skip,
             take: limitNum,
 
-            orderBy: {
-                [mappedSortBy]: sortOrder,
-            },
+            // The ID breaks ties, so a file can't be skipped or repeated between pages
+            orderBy: [{ [mappedSortBy]: sortOrder }, { id: "asc" }],
 
             include: {
                 folder: true,
-                aiProcessing: true,
+                aiProcessing: { omit: { extractedText: true } },
             },
         }),
 

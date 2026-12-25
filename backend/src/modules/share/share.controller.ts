@@ -1,5 +1,5 @@
 import { Request, Response } from "express";
-import { createShareLinkService, resolveShareLinkService, getShareLinkInfoService } from "./share.service";
+import { createShareLinkService, downloadSharedFileService, getShareLinkInfoService } from "./share.service";
 
 export const createShareLinkController = async (req: Request, res: Response) => {
     try {
@@ -59,13 +59,10 @@ export const downloadShareLinkController = async (req: Request, res: Response) =
             return res.status(400).json({ error: "Token is required" });
         }
 
-        const fileData = await resolveShareLinkService(token);
-
-        res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(fileData.name)}"`);
-        res.setHeader("Content-Type", fileData.mimeType);
-        res.send(fileData.buffer);
+        await downloadSharedFileService(token, res);
     } catch (error: any) {
         console.error("❌ Download Share Link Error:", error);
+        if (res.headersSent) return; // The stream already closed the connection
         res.status(404).json({ error: error.message || "Failed to resolve share link" });
     }
 };

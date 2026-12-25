@@ -192,7 +192,12 @@ function getCachedConnection(): { direct: boolean; proxy: ProxyConfig | null } |
             if (cached.direct) {
                 return { direct: true, proxy: null };
             }
-            if (cached.proxy) {
+            // A saved proxy may be a public one, from before those were turned off
+            const isConfigured = env.telegramProxies.split(',').some((entry) => {
+                const configured = parseProxyString(entry);
+                return configured?.ip === cached.proxy?.ip && configured?.port === cached.proxy?.port;
+            });
+            if (cached.proxy && (env.telegramFetchPublicProxies || isConfigured)) {
                 return { direct: false, proxy: cached.proxy };
             }
         } catch (e) {
@@ -424,7 +429,8 @@ async function connectWithFallback(): Promise<void> {
         }
     }
 
-    throw new Error("🔴 Telegram connection failed: Direct connection and all tested SOCKS5/MTProto proxies were unreachable.");
+    throw new Error("🔴 Telegram connection failed: Direct connection and all tested SOCKS5/MTProto proxies were unreachable."
+        + (env.telegramFetchPublicProxies ? "" : " If Telegram is blocked on your network, set TELEGRAM_PROXIES to a proxy you trust, or TELEGRAM_FETCH_PUBLIC_PROXIES=true to try public ones run by strangers."));
 }
 
 let connectionMonitorInterval: NodeJS.Timeout | null = null;
@@ -476,7 +482,7 @@ export const client = new Proxy({}, {
             return async (...args: any[]) => {
                 stopConnectionMonitor();
                 if (activeClient) {
-                    return await activeClient.disconnect(...args);
+                    return await (activeClient.disconnect as any)(...args);
                 }
             };
         }

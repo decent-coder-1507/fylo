@@ -5,9 +5,7 @@ import { PreviewStatus } from "@prisma/client";
 import prisma from "../../lib/db/prisma";
 import fs from "fs";
 import path from "path";
-import { client } from "../../lib/telegram/client";
-import { Api } from "telegram";
-import bigInt from "big-integer";
+import { readStoredFile, withStorage } from "../../lib/telegram/stored-file";
 
 /**
  * Creates and registers a new preview job in the database.
@@ -263,7 +261,7 @@ export const getTextPreviewContent = async (fileId: string) => {
     // 1. Verify file exists
     const fileRecord = await prisma.file.findUnique({
         where: { id: fileId },
-        include: { folder: true }
+        include: withStorage
     });
     if (!fileRecord) {
         throw new Error("File not found");
@@ -275,39 +273,18 @@ export const getTextPreviewContent = async (fileId: string) => {
         throw new Error("File is not a supported text/code format");
     }
 
-    // 3. Download the media from Telegram
-    let target: any = "me";
-    if (fileRecord.folder) {
-        const folder = fileRecord.folder;
-        if (folder.accessHash) {
-            target = new Api.InputPeerChannel({
-                channelId: bigInt(folder.telegramId.toString()),
-                accessHash: bigInt(folder.accessHash),
-            });
-        } else {
-            target = bigInt(folder.telegramId.toString());
-        }
-    }
-
-    const messages = await client.getMessages(target, {
-        ids: [fileRecord.telegramMessageId],
-    });
-
-    const message = messages[0];
-    if (!message || !message.media) {
-        throw new Error("File media not found in Telegram");
-    }
-
-    const buffer = await client.downloadMedia(message);
-    if (!buffer) {
-        throw new Error("Failed to download file content from Telegram");
-    }
-
-    // 4. Decode to UTF-8
-    let contentStr = buffer.toString("utf8");
-
-    // 5. Handle truncation (cap at 100KB for previews)
+    // 3. Download and decode only as much as the preview shows
     const MAX_PREVIEW_CHARS = 100 * 1024;
+    const parts: Buffer[] = [];
+    let bytesRead = 0;
+    for await (const part of readStoredFile(fileRecord)) {
+        parts.push(part);
+        bytesRead += part.length;
+        if (bytesRead > MAX_PREVIEW_CHARS * 4) break;
+    }
+    let contentStr = Buffer.concat(parts).toString("utf8");
+
+    // 4. Handle truncation (cap at 100KB for previews)
     let isTruncated = false;
     if (contentStr.length > MAX_PREVIEW_CHARS) {
         contentStr = contentStr.slice(0, MAX_PREVIEW_CHARS);

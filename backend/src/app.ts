@@ -1,5 +1,6 @@
 import express from "express";
 import cors from "cors";
+import { requireAccess } from "./middleware/require-access";
 import filesRoutes from "./modules/files/files.routes";
 import foldersRoutes from "./modules/folders/folders.routes";
 import authRoutes from "./modules/auth/auth.routes";
@@ -8,6 +9,7 @@ import uploadsRoutes from "./modules/uploads/uploads.routes";
 import artifactsRoutes from "./modules/artifacts/artifacts.routes";
 import aiRoutes from "./modules/ai-processing/ai-processing.routes";
 import chatRoutes from "./modules/chat/chat.routes";
+import vaultIndexRoutes from "./modules/vault-index/vault-index.routes";
 
 // Patch BigInt serialization to prevent errors when returning DB objects
 (BigInt.prototype as any).toJSON = function () {
@@ -33,12 +35,18 @@ app.use(cors({
     },
     credentials: true,
 })); // Allow requests from frontend with credentials
+// Before the general parser, because it accepts much larger requests
+app.use("/api/index", requireAccess, vaultIndexRoutes);
 app.use(express.json());
+
+// Opening a share link is the only thing a visitor can do without the access token.
+// Creating one is protected inside the share routes.
+app.use("/api/share", shareRoutes);
+app.use("/api", requireAccess);
 
 app.use("/api/files", filesRoutes);
 app.use("/api/folders", foldersRoutes);
 app.use("/api/auth", authRoutes);
-app.use("/api/share", shareRoutes);
 app.use("/api/uploads", uploadsRoutes);
 app.use("/api/artifacts", artifactsRoutes);
 app.use("/api/ai", aiRoutes);

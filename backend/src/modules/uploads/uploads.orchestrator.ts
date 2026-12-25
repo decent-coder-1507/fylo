@@ -1,7 +1,7 @@
 import { TelegramUploadProvider } from "./providers/telegram.provider";
 import { UploadPayload, UploadResult, IUploadStorageProvider, UploadPlan } from "./uploads.types";
 import { validateUploadPayload } from "./uploads.validation";
-import { cleanupTempFile } from "./uploads.utils";
+import { cleanupTempFile, resolveTelegramTarget } from "./uploads.utils";
 import { globalUploadPlanner } from "./uploads.planner";
 import { globalUploadSessionService } from "./uploads.session";
 import { UploadStrategyRegistry } from "./strategies/upload.strategy";
@@ -47,7 +47,8 @@ export class UploadOrchestrator {
 
             // 3. Generate Upload Plan (calculates checksum and decides strategy)
             const finalName = session ? session.fileName : originalName;
-            plan = await globalUploadPlanner.createPlan(filePath, finalName, size, mimeType);
+            const { dbFolderId } = await resolveTelegramTarget(folderId);
+            plan = await globalUploadPlanner.createPlan(filePath, finalName, size, mimeType, dbFolderId);
             console.log(`[UploadOrchestrator] Generated upload plan for session ${plan.sessionId}:`, JSON.stringify(plan, null, 2));
 
             // Sync calculated plan and checksum to the session

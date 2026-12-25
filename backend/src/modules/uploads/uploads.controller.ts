@@ -242,6 +242,14 @@ export const verifyUploadSessionController = async (req: Request, res: Response)
                 folderId: dbFolderId || null,
                 isChunked: true,
                 totalChunks: session.totalChunks,
+                // Saved together, so a crash can't leave a file that has only some of its parts
+                chunks: {
+                    create: session.plan.chunks.map((chunk: any) => ({
+                        chunkIndex: chunk.index,
+                        telegramMessageId: chunk.telegramMessageId || 0,
+                        size: chunk.size,
+                    })),
+                },
                 projectName: session.projectName || null,
                 projectVersion: session.projectVersion || null,
                 commitHash: session.commitHash || null,
@@ -253,24 +261,12 @@ export const verifyUploadSessionController = async (req: Request, res: Response)
             },
         });
 
-        // 3. Persist the FileChunk records for segment tracking
-        for (const chunk of session.plan.chunks) {
-            await prisma.fileChunk.create({
-                data: {
-                    fileId: savedFile.id,
-                    chunkIndex: chunk.index,
-                    telegramMessageId: chunk.telegramMessageId || 0,
-                    size: chunk.size,
-                },
-            });
-        }
-
-        // 4. Update the session status to COMPLETED
+        // 3. Update the session status to COMPLETED
         await globalUploadSessionService.updateSessionStatus(session.id, "COMPLETED", {
             fileId: savedFile.id,
         });
 
-        // 5. Schedule preview generation
+        // 4. Schedule preview generation
         try {
             await createPreviewJob(savedFile.id);
             console.log(`[VerifySession] Scheduled preview generation job for file: ${savedFile.id}`);

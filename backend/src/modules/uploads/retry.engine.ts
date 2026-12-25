@@ -14,7 +14,7 @@ export class RetryEngine {
         initialDelayMs: 1000,
         maxDelayMs: 30000,
         backoffFactor: 2,
-        timeoutMs: 120000, // 2 minutes timeout
+        timeoutMs: 300000, // 5 minutes timeout
     };
 
     /**

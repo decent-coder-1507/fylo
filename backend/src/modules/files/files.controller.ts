@@ -1,22 +1,72 @@
 import { Request, Response } from "express";
-import { listFilesService, downloadFileService, deleteFileService, searchFilesService } from "./files.service";
+import { listFilesService, getFileService, streamFileService, deleteFileService, searchFilesService } from "./files.service";
+import { checkFiles, repairFile } from "./files.integrity";
 
 
 export const downloadFileController = async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
         const inline = req.query.inline === "true";
-        const fileData = await downloadFileService(id as string);
-
-        const disposition = inline ? "inline" : "attachment";
-        res.setHeader("Content-Disposition", `${disposition}; filename="${encodeURIComponent(fileData.name)}"`);
-        res.setHeader("Content-Type", fileData.mimeType);
-        res.send(fileData.buffer);
-    } catch (error) {
+        await streamFileService(id as string, res, { inline });
+    } catch (error: any) {
         console.log("❌ Download Error:", error);
-        res.status(500).json({ error: "Failed to download file" })
+        if (!res.headersSent) {
+            res.status(500).json({ error: error?.message || "Failed to download file" });
+        }
     }
 }
+
+export const getFileController = async (req: Request, res: Response) => {
+    try {
+        const file = await getFileService(req.params.id as string);
+        if (!file) {
+            return res.status(404).json({ error: "File not found" });
+        }
+        res.json(file);
+    } catch (error: any) {
+        console.error("❌ Get File Error:", error);
+        res.status(500).json({ error: "Failed to retrieve file" });
+    }
+};
+
+const MAX_CHECKED_FILES = 100;
+
+const HEARTBEAT_MS = 15_000;
+
+/**
+ * Answers with JSON when slow work is done. Checking a large file can take longer than clients and proxies
+ * wait for a silent server, so after a while this sends spaces, which JSON allows before the content.
+ * By then the status is already 200, so a late failure is reported as { error } in the body.
+ */
+const respondWhenDone = async (res: Response, work: () => Promise<unknown>, failure: string) => {
+    const heartbeat = setInterval(() => {
+        if (!res.headersSent) res.type("json");
+        res.write(" ");
+    }, HEARTBEAT_MS);
+    try {
+        const result = await work();
+        res.headersSent ? res.end(JSON.stringify(result)) : res.json(result);
+    } catch (error: any) {
+        console.error(`❌ ${failure}:`, error);
+        const body = { error: error?.message || failure };
+        res.headersSent ? res.end(JSON.stringify(body)) : res.status(500).json(body);
+    } finally {
+        clearInterval(heartbeat);
+    }
+};
+
+export const checkFilesController = async (req: Request, res: Response) => {
+    const { ids, deep } = req.body ?? {};
+    const valid = Array.isArray(ids) && ids.length > 0 && ids.length <= MAX_CHECKED_FILES && ids.every((id) => typeof id === "string");
+    if (!valid) {
+        return res.status(400).json({ error: `ids must be a list of 1 to ${MAX_CHECKED_FILES} file IDs` });
+    }
+    await respondWhenDone(res, () => checkFiles(ids, deep === true), "Failed to check files");
+};
+
+export const repairFileController = async (req: Request, res: Response) => {
+    await respondWhenDone(res, () => repairFile(req.params.id as string), "Failed to repair file");
+};
 
 export const listFilesController = async (req: Request, res: Response) => {
     try {

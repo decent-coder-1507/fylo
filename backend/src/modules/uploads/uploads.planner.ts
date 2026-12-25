@@ -1,10 +1,10 @@
 import { randomUUID } from "crypto";
 import path from "path";
 import fs from "fs";
-import prisma from "../../lib/db/prisma";
 import { UploadMetadata, UploadPlan } from "./uploads.types";
 import { globalChecksumService } from "./checksum.service";
 import { globalCompressionService } from "./compression.service";
+import { findReusableFile } from "./uploads.utils";
 
 /**
  * UploadPlanner is responsible for analyzing file characteristics and
@@ -16,7 +16,7 @@ export class UploadPlanner {
     private readonly telegramMaxFileSize: number;
 
     constructor(
-        defaultChunkSize: number = 20 * 1024 * 1024,
+        defaultChunkSize: number = 10 * 1024 * 1024,
         telegramMaxFileSize: number = 2 * 1024 * 1024 * 1024 // 2 GB Telegram Limit
     ) {
         this.defaultChunkSize = defaultChunkSize;
@@ -54,7 +54,8 @@ export class UploadPlanner {
         filePath: string | undefined,
         name: string,
         size: number,
-        mimeType?: string
+        mimeType?: string,
+        dbFolderId: string | null = null
     ): Promise<UploadPlan> {
         let isDirectory = false;
         try {
@@ -63,7 +64,7 @@ export class UploadPlanner {
             }
         } catch {}
 
-        const shouldCompress = filePath ? globalCompressionService.shouldCompress(filePath, name, isDirectory) : false;
+        const shouldCompress = filePath ? globalCompressionService.shouldCompress(isDirectory) : false;
 
         let compressionDetails = {
             shouldCompress: false,
@@ -108,29 +109,11 @@ export class UploadPlanner {
             };
         } else {
             finalMetadata = await this.analyze(filePath, name, size, mimeType);
-            
-            const compressibleExtensions = [".txt", ".json", ".csv", ".xml", ".html", ".log", ".css", ".js", ".md"];
-            const ext = path.extname(name).toLowerCase();
-            const likelyCompressible = compressibleExtensions.includes(ext);
-            
-            compressionDetails = {
-                shouldCompress: likelyCompressible,
-                algorithm: likelyCompressible ? "gzip" : null,
-                expectedCompressionRatio: likelyCompressible ? 0.3 : 1.0,
-                compressedPath: undefined
-            };
         }
 
         const planSize = finalMetadata.size;
         
-        let isDuplicate = false;
-        if (finalMetadata.checksum) {
-            const existingFile = await prisma.file.findFirst({
-                where: { checksum: finalMetadata.checksum },
-                select: { id: true }
-            });
-            isDuplicate = !!existingFile;
-        }
+        const isDuplicate = !!(await findReusableFile(finalMetadata.checksum, dbFolderId));
 
         let strategy: UploadPlan["strategy"];
         if (isDuplicate) {

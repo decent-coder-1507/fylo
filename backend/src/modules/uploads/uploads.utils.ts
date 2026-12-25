@@ -1,8 +1,7 @@
 import fs from "fs";
 import path from "path";
 import prisma from "../../lib/db/prisma";
-import { Api } from "telegram";
-import bigInt from "big-integer";
+import { fetchMessages, findProblem, storedParts, telegramPeer, withStorage } from "../../lib/telegram/stored-file";
 
 /**
  * Resolves a folder identifier to the Telegram Peer target (InputPeerChannel or BigInt ID)
@@ -33,18 +32,37 @@ export async function resolveTelegramTarget(folderId?: string): Promise<{
 
         if (folder) {
             dbFolderId = folder.id;
-            if (folder.accessHash) {
-                target = new Api.InputPeerChannel({
-                    channelId: bigInt(folder.telegramId.toString()),
-                    accessHash: bigInt(folder.accessHash),
-                });
-            } else {
-                target = bigInt(folder.telegramId.toString());
-            }
+            target = telegramPeer(folder);
         }
     }
 
     return { target, dbFolderId };
+}
+
+/**
+ * Finds a stored file whose Telegram messages a new upload can safely point at.
+ * Message IDs only mean something inside one channel, so the match must be in the same folder.
+ * The checksum must be one this server computed from the bytes, and records that are themselves
+ * duplicates are skipped, because older ones can point at the wrong channel or miss their chunks.
+ * Telegram must still hold the bytes, so uploading a damaged file again stores a fresh copy.
+ */
+export async function findReusableFile(checksum: string, dbFolderId: string | null) {
+    if (!checksum) return null;
+
+    const candidates = await prisma.file.findMany({
+        where: { checksum, folderId: dbFolderId },
+        include: { ...withStorage, preview: true, uploadSession: true },
+    });
+
+    for (const file of candidates) {
+        const { uploadSession } = file;
+        if (!uploadSession || uploadSession.deduplicated) continue;
+        if ((uploadSession.plan as any)?.metadata?.checksum !== checksum) continue;
+
+        const messages = await fetchMessages(file.folder, storedParts(file).map((part) => part.messageId));
+        if (!findProblem(file, messages)) return file;
+    }
+    return null;
 }
 
 /**

@@ -1,7 +1,6 @@
 import fs from "fs";
 import crypto from "crypto";
-import { blake3 } from "@noble/hashes/blake3.js";
-import { bytesToHex } from "@noble/hashes/utils.js";
+import { createBLAKE3 } from "hash-wasm";
 
 /**
  * Service responsible for generating file checksums to support
@@ -16,26 +15,7 @@ export class ChecksumService {
      * @returns Promise<string> - The hex digest of the BLAKE3 hash
      */
     public async generateBlake3(filePath: string): Promise<string> {
-        return new Promise((resolve, reject) => {
-            const hasher = blake3.create();
-            const stream = fs.createReadStream(filePath);
-
-            stream.on("data", (chunk) => {
-                if (typeof chunk === "string") {
-                    hasher.update(new TextEncoder().encode(chunk));
-                } else {
-                    hasher.update(chunk as Uint8Array);
-                }
-            });
-
-            stream.on("end", () => {
-                resolve(bytesToHex(hasher.digest()));
-            });
-
-            stream.on("error", (error) => {
-                reject(error);
-            });
-        });
+        return this.blake3Of(fs.createReadStream(filePath));
     }
 
     /**
@@ -48,29 +28,17 @@ export class ChecksumService {
      * @returns Promise<string> - The hex digest of the BLAKE3 hash
      */
     public async generateBlake3ForSlice(filePath: string, offset: number, size: number): Promise<string> {
-        return new Promise((resolve, reject) => {
-            const hasher = blake3.create();
-            const stream = fs.createReadStream(filePath, {
-                start: offset,
-                end: offset + size - 1,
-            });
+        if (size === 0) return this.blake3Of([]);
+        return this.blake3Of(fs.createReadStream(filePath, { start: offset, end: offset + size - 1 }));
+    }
 
-            stream.on("data", (chunk) => {
-                if (typeof chunk === "string") {
-                    hasher.update(new TextEncoder().encode(chunk));
-                } else {
-                    hasher.update(chunk as Uint8Array);
-                }
-            });
-
-            stream.on("end", () => {
-                resolve(bytesToHex(hasher.digest()));
-            });
-
-            stream.on("error", (error) => {
-                reject(error);
-            });
-        });
+    private async blake3Of(chunks: AsyncIterable<Buffer> | Iterable<Buffer>): Promise<string> {
+        const hasher = await createBLAKE3();
+        hasher.init();
+        for await (const chunk of chunks) {
+            hasher.update(chunk);
+        }
+        return hasher.digest("hex");
     }
 
     /**

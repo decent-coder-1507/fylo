@@ -14,32 +14,12 @@ export interface CompressionResult {
 }
 
 export class CompressionService {
-    private readonly compressibleExtensions = new Set([
-        ".txt", ".json", ".csv", ".xml", ".html", ".log", ".css", ".js", ".md"
-    ]);
-
-    private readonly minCompressSize = 1024; // 1 KB min size for compression
-
     /**
-     * Determines whether compression is beneficial for a file/directory.
+     * Only directories are packaged. Single files are stored byte-for-byte: gzipping them renamed
+     * README.md to README.md.gz, which broke downloads, previews, search and chat for text files.
      */
-    public shouldCompress(filePath: string, name: string, isDirectory: boolean): boolean {
-        if (isDirectory) {
-            // Directories must always be packaged to be uploaded
-            return true;
-        }
-
-        const extension = path.extname(name).toLowerCase();
-        if (!this.compressibleExtensions.has(extension)) {
-            return false;
-        }
-
-        try {
-            const stats = fs.statSync(filePath);
-            return stats.size >= this.minCompressSize;
-        } catch {
-            return false;
-        }
+    public shouldCompress(isDirectory: boolean): boolean {
+        return isDirectory;
     }
 
     /**
@@ -56,7 +36,7 @@ export class CompressionService {
         }
 
         if (isDirectory) {
-            const targetZipPath = path.join(tempDir, `${name}-${randomUUID()}.zip`);
+            const targetZipPath = path.join(tempDir, `${path.basename(name)}-${randomUUID()}.zip`);
             await this.zipDirectory(filePath, targetZipPath);
             const stats = fs.statSync(targetZipPath);
             const checksum = await globalChecksumService.generateBlake3(targetZipPath);
@@ -68,7 +48,7 @@ export class CompressionService {
                 checksum,
             };
         } else {
-            const targetGzipPath = path.join(tempDir, `${name}-${randomUUID()}.gz`);
+            const targetGzipPath = path.join(tempDir, `${path.basename(name)}-${randomUUID()}.gz`);
             await this.gzipFile(filePath, targetGzipPath);
             const stats = fs.statSync(targetGzipPath);
             const checksum = await globalChecksumService.generateBlake3(targetGzipPath);

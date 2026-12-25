@@ -1,9 +1,9 @@
 import fs from "fs";
 import path from "path";
+import { Readable } from "stream";
+import { pipeline } from "stream/promises";
 import prisma from "../../lib/db/prisma";
-import { client as tgClient } from "../../lib/telegram/client";
-import { Api } from "telegram";
-import bigInt from "big-integer";
+import { readStoredFile } from "../../lib/telegram/stored-file";
 import { PreviewStatus } from "@prisma/client";
 import { globalProcessorRegistry, ProcessorRegistry } from "./processors/registry";
 import {
@@ -46,7 +46,7 @@ export class PreviewManager {
         // 1. Fetch file record from database with existing preview if any
         const fileRecord = await prisma.file.findUnique({
             where: { id: fileId },
-            include: { folder: true, preview: true }
+            include: { folder: true, preview: true, chunks: { orderBy: { chunkIndex: "asc" } } }
         });
 
         if (!fileRecord) {
@@ -299,48 +299,17 @@ export class PreviewManager {
      * @returns Promise<string> - Path to the local temporary file
      */
     private async downloadTelegramFile(fileRecord: any): Promise<string> {
-        let target: any = "me";
-        if (fileRecord.folder) {
-            const folder = fileRecord.folder;
-            if (folder.accessHash) {
-                target = new Api.InputPeerChannel({
-                    channelId: bigInt(folder.telegramId.toString()),
-                    accessHash: bigInt(folder.accessHash),
-                });
-            } else {
-                target = bigInt(folder.telegramId.toString());
-            }
-        }
-
-        const messages = await tgClient.getMessages(target, {
-            ids: [fileRecord.telegramMessageId],
-        });
-
-        const message = messages[0];
-        if (!message || !message.media) {
-            throw new Error("File media not found in Telegram chat");
-        }
-
         // Generate isolated subdirectory under uploads to avoid collision
         const tempSubdir = path.join(process.cwd(), "uploads", `temp_${fileRecord.id}_${Date.now()}`);
         if (!fs.existsSync(tempSubdir)) {
             fs.mkdirSync(tempSubdir, { recursive: true });
         }
         
-        const tempFilePath = path.join(tempSubdir, fileRecord.name);
+        // The stored name is user input and may contain path segments, so never use it as a path
+        const tempFilePath = path.join(tempSubdir, `source${path.extname(fileRecord.name)}`);
 
-        console.log(`[PreviewManager] Downloading media message for message ID ${fileRecord.telegramMessageId}`);
-        const buffer = await tgClient.downloadMedia(message);
-        if (!buffer) {
-            throw new Error("Failed to download media buffer from Telegram");
-        }
-
-        if (typeof buffer === "string") {
-            await fs.promises.copyFile(buffer, tempFilePath);
-            await fs.promises.unlink(buffer);
-        } else {
-            await fs.promises.writeFile(tempFilePath, buffer);
-        }
+        console.log(`[PreviewManager] Downloading file ${fileRecord.id} from Telegram`);
+        await pipeline(Readable.from(readStoredFile(fileRecord)), fs.createWriteStream(tempFilePath));
 
         return tempFilePath;
     }
