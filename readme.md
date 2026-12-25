@@ -29,6 +29,29 @@ npm link
 
 ---
 
+## Securing the Server
+
+Every API request must carry an access token, except opening a share link. Set it in `backend/.env`:
+```bash
+FYLO_ACCESS_TOKEN=<at least 16 random characters>
+```
+Use the same value to unlock the web app and for `fylo login`. If it is not set, the server prints a temporary token each time it starts.
+
+---
+
+## Setting Up the Database
+
+For a new, empty database, run this in `backend`:
+```bash
+npx prisma migrate deploy
+```
+If your database was created earlier with `prisma db push`, tell Prisma that the first migration is already in place:
+```bash
+npx prisma migrate resolve --applied 0_init
+```
+
+---
+
 ## CLI Usage Guide
 
 ### 1. Authentication
@@ -57,6 +80,34 @@ Compare local folders against remote vaults and upload only changed files. Can a
 ```bash
 fylo sync ./dist --name app-builds --delete --yes
 ```
+If any file fails, `sync` lists it and exits with code 1. Add `--verify` to also check that Telegram still holds the unchanged files, and upload damaged ones again.
+
+### 5. Restoring
+Every file is checked against its checksum before it is put in place. Local files that differ are kept unless you add `--overwrite`.
+```bash
+fylo folders                              # List folders and their IDs
+fylo restore ./restored --name app-builds # One folder
+fylo restore ./restored --all             # The whole vault, one subdirectory per folder
+fylo download <file-id>                   # A single file
+```
+
+### 6. Checking the Vault
+```bash
+fylo doctor          # Check that Telegram still holds every file, by message and size
+fylo doctor --deep   # Download every file and compare checksums
+fylo doctor --fix    # Repair damaged files from intact copies, and unpack old .gz copies
+```
+Run `fylo doctor --deep --fix` once after upgrading from a version before December 2026. Those versions could record duplicates wrongly, and let Telegram re-encode `.png` and `.jpg` files.
+
+Images that were re-encoded cannot be recovered from Telegram. If you still have the originals, `fylo sync <dir> --name <folder> --verify` uploads them again.
+
+### 7. Backing Up the Index
+The database is the only record of which Telegram messages hold which files. Save a copy regularly, somewhere other than the server:
+```bash
+fylo index export fylo-index.json
+fylo index import fylo-index.json   # Rebuild a lost database, then run: fylo doctor
+```
+The index lists every file name, so keep it private. It contains no file contents and no share links. It works only with the Telegram account that stored the files.
 
 ---
 
@@ -76,4 +127,11 @@ Pass `--json` or set `FYLO_JSON=true` to pipe structured JSON to `stdout` for do
 FILE_ID=$(fylo upload app.zip --json | jq -r '.id')
 ```
 
-For comprehensive GitHub Actions, GitLab CI/CD, and pipeline workflow recipes, refer to the [CI/CD Integration Guide](file:///C:/Users/pc/.gemini/antigravity/brain/9ad66303-dab5-4f45-a881-15048df90296/artifacts/ci_cd_integration.md).
+### GitHub Actions
+Store your server address and access token as repository secrets, then add this after your build step. The step fails if any file could not be stored.
+```yaml
+- run: node path/to/fylo/cli/dist/bin/fylo.js sync ./dist --name app-builds
+  env:
+    FYLO_API_URL: ${{ secrets.FYLO_API_URL }}
+    FYLO_API_KEY: ${{ secrets.FYLO_API_KEY }}
+```

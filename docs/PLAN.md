@@ -1,0 +1,165 @@
+# Fylo: review and plan
+
+Written 25 December 2026, after reading the backend, CLI and web app and running them against a fake Telegram and a fake database.
+
+## What Fylo is
+
+Fylo stores files as messages in your own Telegram account. Each folder is a private channel. A Postgres database remembers which message holds which file. On top of that sit previews, AI summaries, semantic search, chat about a document, share links, and a command-line tool for uploading builds from a developer's machine or CI.
+
+The project currently describes itself in two ways:
+
+- The README says "AI-native Developer Artifact & Knowledge Vault".
+- The landing page says "Self-Sovereign Decentralized Cloud Storage".
+
+These are different products for different people. Choosing one is the most important decision in this plan.
+
+## Is the idea worth building?
+
+**As a free, unlimited Telegram drive: no.** That space is crowded and the established projects are far ahead. In December 2026, [tdl](https://github.com/iyear/tdl) had about 8,500 GitHub stars, [Telegram-Drive](https://github.com/caamer20/Telegram-Drive) about 6,300 and [teldrive](https://github.com/tgdrive/teldrive) about 3,300, all active. [teledrive](https://github.com/mgilangjanuar/teledrive), with about 2,000, is archived.
+
+**As a self-hosted vault for build artifacts and project files, searchable by people and AI agents: yes.** This is what the README describes and what the CLI is already built for. Tools that give AI agents a place to store and find files are new and small. [Artifact Server](https://github.com/plannotator/artifact-server) had about 460 stars. Fylo already has the pieces most of them lack: project and version metadata, Git detection, resumable uploads, previews and semantic search.
+
+**The main risk is Telegram.** Its [API terms](https://core.telegram.org/api/terms) neither allow nor ban file storage, but:
+
+- Accounts using unofficial clients are watched for abuse, and flooding can mean a permanent ban. A ban would take the files with it.
+- The terms broadly restrict using data obtained from Telegram for AI. Fylo's AI worker downloads files from Telegram before analysing them.
+- The app must say clearly that it uses the Telegram API.
+
+So Telegram should become one storage option among several, not the foundation.
+
+## What is built right
+
+- Uploads are split into clear steps (plan, strategy, retry), with resumable sessions and proper handling of Telegram's rate limits.
+- Preview types and storage providers are easy to extend.
+- Background AI jobs survive a crashed worker.
+- The CLI works in CI, prints JSON, and picks up Git metadata by itself.
+
+## Where the code did not match the idea
+
+### Fixed on 25 December 2026
+
+| Problem | Effect |
+|---|---|
+| The API had no authentication | Anyone who could reach the server could read and delete every file, and see the account's phone number |
+| Duplicates pointed at the wrong message | A copy in another folder opened a different file, and deleting it destroyed that file |
+| Deleting a duplicate deleted the original | Data loss |
+| Copies of files over 10 MB were incomplete | A 25 MB copy came back as 10 MB |
+| Text files were compressed and renamed | `README.md` became `README.md.gz`, with no preview, search or chat |
+| A crafted file name could write outside the uploads folder | Security hole in the preview worker |
+| `fylo sync` failed on nested text files | It still reported success |
+| `fylo sync` re-uploaded files over 10 MB every time | Wasted time and Telegram quota |
+| Folders and totals stopped at 20 files | Files looked missing |
+| Code previews showed broken markup | Unreadable |
+| `.png` and `.jpg` files were sent to Telegram as photos | Telegram re-encoded them. The originals were lost and downloads broke |
+| Empty files could not be stored | Telegram refuses them, so syncs with a `.gitkeep` failed |
+| `fylo sync` reported success after failed uploads | It now lists the failures and exits with code 1 |
+| A download that broke halfway hung, or could look complete | The connection now closes, and sizes are checked |
+| A share link was used up by a download that failed | Two visitors could also both take the last use |
+| Checksums ran at 10 MB/s | 10 GB took about 17 minutes per pass. It is now about 20 times faster |
+| The server used strangers' public proxies by default | They are now off unless you turn them on |
+| Deleting a wrongly recorded file could delete an unrelated message | It could be in a private chat, and would go for both people. Fylo now deletes only messages it can match to the file |
+| `fylo sync` removed your own `data.csv.gz` if `data.csv` was next to it | An archive could vanish without `--delete`, with exit code 0 |
+| `fylo sync --delete --no-recursive` deleted files in subfolders | They were never looked at, so they counted as deleted locally |
+| `fylo sync` guessed when two folders had the same name | With `--delete` it could empty the wrong one. It now stops and asks for the folder ID |
+| A large file that changed during upload was stored damaged | The good older version was then removed. The upload is now refused |
+| A crash while saving a large file left it half recorded | It could be served as if complete. All parts are now recorded together |
+
+New in the CLI: `fylo folders`, `download`, `restore`, `doctor` (with `--deep` and `--fix`), `index export` and `import`, and `sync --verify`.
+
+`npm test` in `backend` and in `cli` covers the storage, access and sync fixes. A full run against a real Postgres database, with only Telegram faked, also passed: sync 218 files, wipe the database, import the index, restore, and compare every byte.
+
+### Still open
+
+**Can lose data or fail**
+- None of this has run against a real Telegram account yet. Try it on a small folder first.
+- Existing vaults still hold damage from the old bugs until `fylo doctor --deep --fix` is run. Images that Telegram re-encoded can only be replaced from the originals.
+- The index backup is manual. It should be saved to storage automatically, and encrypted.
+- Files are limited to about 2 GB by the database column. Changing it needs a database migration.
+- Downloads cannot be resumed or seeked. Files that an older version stored as one large message are still loaded into memory whole.
+
+**Misleading or missing in the web app**
+- Semantic Search and AI Chat in the sidebar both lead to a "not found" page.
+- Files cannot be deleted, renamed or moved.
+- The Parse, Summarize, Tagging and Index steps are a timer. "System Online" is fixed text.
+- Opening the share window publishes a 7-day link straight away. Links cannot be listed or revoked.
+- The landing page claims "decentralized", "zero compression" and direct browser-to-Telegram transfer. None are true. It does not say that file text is sent to Google Gemini.
+
+**Project upkeep**
+- `npm audit` lists 11 known vulnerabilities in the backend, none critical, down from 35 with 3 critical. The rest have no safe update yet: they are inside the Telegram library, the Prisma command-line tool and two small tools. The web app and the CLI have none.
+- `cli/node_modules` is still committed. It is now ignored, and should be removed in the next commit.
+- There is no license file.
+- CI is written but has not run yet, because nothing has been pushed.
+
+## The plan
+
+### First version, and why it changed
+
+The obvious plan was to finish the visible features first: the search page, the chat page and a new design. On reflection that is the wrong order:
+
+1. **Trust comes before features.** Nobody forgives a storage product that loses a file.
+2. **Restore matters more than chat.** People choose a vault for the day they need something back.
+3. **Setup is the real barrier.** Fylo needs Postgres, RabbitMQ, Qdrant, Telegram keys, a Gemini key and three processes. Most people would give up there and never see the design.
+4. **Host it yourself first.** A public hosted version would hold strangers' Telegram logins, which is a serious liability.
+
+### Phase 1: safe to trust
+
+Done:
+- The fixes in the table above.
+- `fylo doctor`, `download` and `restore`, all with checksum verification.
+- Index export and import, a first database migration, CI and dependency updates.
+
+Left:
+- Run it against a real Telegram account, then with 10 GB.
+- Save an encrypted copy of the index to storage automatically.
+- Allow files over 2 GB, and separate stored content from file entries in the database. Both change the database.
+
+**Done when:** a 10 GB folder can be synced, the database deleted, and everything restored byte for byte. This works today with 35 MB, a fake Telegram and a manual index export.
+
+### Phase 2: easy to run
+
+- One `docker compose up`, with Postgres as the only other service. Move jobs and search vectors into Postgres and drop RabbitMQ and Qdrant.
+- Make AI optional and off until a key is added. Extract text at upload, not from a Telegram download.
+- Add local disk and S3-compatible storage for files next to Telegram.
+- Add a setup screen: access token, storage, Telegram login, optional AI.
+- Rewrite the landing page and README to be accurate. Add a license.
+
+**Done when:** a developer who has never seen Fylo gets from clone to first upload without help.
+
+### Phase 3: good to use
+
+See the design section below.
+
+**Done when:** every item in the navigation works, and every status shown is real.
+
+### Phase 4: the reason to choose Fylo
+
+- Search passages, not whole files, and show the matching text with a link to its place.
+- Chat that cites its sources and remembers the conversation.
+- An MCP server, so AI agents can store, find and fetch artifacts with limited permissions.
+- A GitHub Action, and a compare view between two versions of a build.
+
+**Done when:** an agent can answer "which build introduced this config change?" from the vault, with a link.
+
+## Design
+
+The current look is clean, but it is a generic dashboard. Large decorative cards push the files off the first screen, much of the text is 10 to 11 pixels, and labels such as "TG ID: 100" show internal details.
+
+| Area | Change |
+|---|---|
+| Home | Replace the three statistic cards with search, recent files and anything that needs attention, such as failed uploads |
+| Files | A dense, sortable list with multi-select, and delete, rename, move and undo. Upload by dropping files anywhere on the page |
+| Uploads | A tray with real progress for each file, plus pause, retry and clear reasons for failures |
+| Projects | A page per project with a version timeline showing commit, branch, environment and files |
+| File view | A full page with its own address, not a small window. Preview on the left; details, versions, sharing and questions on the right |
+| Search | One box for names and meaning, with the matching passage highlighted. Open it anywhere with Ctrl+K |
+| Sharing | Choose expiry and limits first, then create the link. A page lists every live link with a revoke button |
+| Settings | Storage, Telegram connection, AI and what it sends, access tokens |
+| Phone | File actions in a bottom sheet, and the upload area reduced to a button |
+| Look | Body text at 14 pixels or more, readable contrast, full keyboard use, no decorative glows, one accent colour |
+
+## The future
+
+- **Next:** the vault a solo developer runs at home or on a small server, for builds, documents and AI output.
+- **Later:** small teams, with several users, separate tokens for each machine or agent, and an activity log.
+- **Possible income:** hosted Fylo using ordinary object storage. Telegram stays an option for people hosting it themselves, never part of the paid service.
+- **Not planned:** "unlimited free storage" as the selling point, media streaming, or a public service that holds users' Telegram logins.
