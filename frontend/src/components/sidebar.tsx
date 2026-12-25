@@ -7,7 +7,6 @@ import {
   Folder,
   Layers,
   HardDrive,
-  MessageCircle,
   Menu,
   X,
   Server,
@@ -46,8 +45,6 @@ export default function Sidebar({ children }: SidebarProps) {
 
   const menuItems = [
     { name: "Dashboard", href: "/dashboard", icon: Layers },
-    { name: "Semantic Search", href: "/search", icon: HardDrive },
-    { name: "AI Chat Assistant", href: "/chat", icon: MessageCircle },
   ];
 
   return (

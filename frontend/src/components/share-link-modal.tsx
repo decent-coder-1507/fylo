@@ -24,12 +24,9 @@ export default function ShareLinkModal({
   const [shareUrl, setShareUrl] = useState<string>("");
   const [isLoading, setIsLoading] = useState(false);
 
-  // Generate share link on mount/open
+  // Start fresh each time. A link is public, so it is only created when the user asks for it.
   useEffect(() => {
-    if (isOpen && fileId) {
-      handleGenerate();
-    } else {
-      // Reset state on close
+    if (!isOpen) {
       setShareUrl("");
       setCopied(false);
       setMaxUses("");
@@ -44,10 +41,10 @@ export default function ShareLinkModal({
       const data = await createShareLink(fileId, expiryHours, uses);
       setShareUrl(data.shareUrl);
       setCopied(false);
-      toast.success("Share link generated successfully!");
+      toast.success("Share link created");
     } catch (err: any) {
       console.error(err);
-      toast.error("Failed to generate share link");
+      toast.error("Failed to create share link");
     } finally {
       setIsLoading(false);
     }
@@ -114,7 +111,8 @@ export default function ShareLinkModal({
                 <input
                   type="text"
                   readOnly
-                  value={isLoading ? "Generating..." : shareUrl}
+                  value={isLoading ? "Creating..." : shareUrl}
+                  placeholder="Not created yet"
                   onClick={(e) => (e.target as HTMLInputElement).select()}
                   className="w-full h-10 px-3 pr-10 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/40 text-xs text-zinc-700 dark:text-zinc-300 outline-none select-all truncate font-mono"
                 />
@@ -178,7 +176,9 @@ export default function ShareLinkModal({
             <div className="flex gap-2 p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950/20 border border-zinc-100 dark:border-zinc-900">
               <AlertCircle className="w-4 h-4 text-zinc-450 dark:text-zinc-500 shrink-0 mt-0.5" />
               <p className="text-[10px] leading-normal text-zinc-500 dark:text-zinc-400">
-                Anyone with this link can download the file. Authentication is bypassed for public access.
+                {shareUrl
+                  ? "Anyone with this link can download the file until it expires. Creating another link does not turn this one off."
+                  : "Nothing is shared yet. Once you create a link, anyone who has it can download the file without signing in."}
               </p>
             </div>
           </div>
@@ -193,7 +193,7 @@ export default function ShareLinkModal({
             className="h-9 px-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
-            Update Link
+            {shareUrl ? "Create another link" : "Create link"}
           </button>
           
           <a

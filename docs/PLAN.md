@@ -63,6 +63,8 @@ So Telegram should become one storage option among several, not the foundation.
 | `fylo sync` guessed when two folders had the same name | With `--delete` it could empty the wrong one. It now stops and asks for the folder ID |
 | A large file that changed during upload was stored damaged | The good older version was then removed. The upload is now refused |
 | A crash while saving a large file left it half recorded | It could be served as if complete. All parts are now recorded together |
+| Opening the share window published a 7-day link | Nothing is shared now until you press "Create link" |
+| Semantic Search and AI Chat in the sidebar led to a "not found" page | The links are gone until those pages exist. Search is still in the file list |
 
 New in the CLI: `fylo folders`, `download`, `restore`, `doctor` (with `--deep` and `--fix`), `index export` and `import`, and `sync --verify`.
 
@@ -78,15 +80,14 @@ New in the CLI: `fylo folders`, `download`, `restore`, `doctor` (with `--deep` a
 - Downloads cannot be resumed or seeked. Files that an older version stored as one large message are still loaded into memory whole.
 
 **Misleading or missing in the web app**
-- Semantic Search and AI Chat in the sidebar both lead to a "not found" page.
+- There is no page for chat across files, and none for search on its own.
 - Files cannot be deleted, renamed or moved.
 - The Parse, Summarize, Tagging and Index steps are a timer. "System Online" is fixed text.
-- Opening the share window publishes a 7-day link straight away. Links cannot be listed or revoked.
+- Share links cannot be listed or revoked.
 - The landing page claims "decentralized", "zero compression" and direct browser-to-Telegram transfer. None are true. It does not say that file text is sent to Google Gemini.
 
 **Project upkeep**
 - `npm audit` lists 11 known vulnerabilities in the backend, none critical, down from 35 with 3 critical. The rest have no safe update yet: they are inside the Telegram library, the Prisma command-line tool and two small tools. The web app and the CLI have none.
-- `cli/node_modules` is still committed. It is now ignored, and should be removed in the next commit.
 - There is no license file.
 - CI is written but has not run yet, because nothing has been pushed.
 
