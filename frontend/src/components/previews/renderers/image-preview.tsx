@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { ZoomIn, ZoomOut, RotateCcw, Loader2 } from "lucide-react";
+import { useAssetUrl } from "@/hooks/use-asset-url";
 
 interface ImagePreviewProps {
   url: string;
@@ -12,6 +13,7 @@ interface ImagePreviewProps {
 export default function ImagePreview({ url, name, metadata }: ImagePreviewProps) {
   const [scale, setScale] = useState(1);
   const [loading, setLoading] = useState(true);
+  const { src, isError } = useAssetUrl(url);
 
   const handleZoomIn = () => setScale((prev) => Math.min(prev + 0.25, 3));
   const handleZoomOut = () => setScale((prev) => Math.max(prev - 0.25, 0.5));
@@ -57,7 +59,11 @@ export default function ImagePreview({ url, name, metadata }: ImagePreviewProps)
       <div className="relative w-full h-[60vh] rounded-xl border border-zinc-200 dark:border-zinc-800/60 bg-zinc-50 dark:bg-zinc-950/20 overflow-hidden flex items-center justify-center">
         {loading && (
           <div className="absolute inset-0 flex items-center justify-center bg-zinc-50/50 dark:bg-zinc-950/50 backdrop-blur-sm z-10">
-            <Loader2 className="w-6 h-6 animate-spin text-zinc-400 dark:text-zinc-600" />
+            {isError ? (
+              <span className="text-sm text-zinc-600 dark:text-zinc-400">This image couldn&apos;t be loaded.</span>
+            ) : (
+              <Loader2 className="w-6 h-6 animate-spin text-zinc-400 dark:text-zinc-600" />
+            )}
           </div>
         )}
         
@@ -68,7 +74,7 @@ export default function ImagePreview({ url, name, metadata }: ImagePreviewProps)
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={url}
+            src={src}
             alt={name}
             onLoad={() => setLoading(false)}
             className="object-contain max-h-[50vh] rounded-lg shadow-md select-none pointer-events-none"

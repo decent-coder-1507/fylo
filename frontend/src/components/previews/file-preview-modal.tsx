@@ -14,7 +14,6 @@ import CodePreview from "./renderers/code-preview";
 import { downloadFile } from "@/services/files.services";
 import { sendChatMessage } from "@/services/chat.services";
 import { toast } from "sonner";
-import { api } from "@/app/lib/axios";
 
 interface FilePreviewModalProps {
   isOpen: boolean;
@@ -173,11 +172,10 @@ export default function FilePreviewModal({
 
       // 2. PDF Render
       if (getIsPdf() && metadata.previewUrl) {
-        const fullPdfUrl = `${api.defaults.baseURL}/files/${fileId}/download?inline=true`;
         return (
           <PdfPreview
             previewUrl={metadata.previewUrl}
-            fullPdfUrl={fullPdfUrl}
+            fileId={fileId}
             name={fileName}
           />
         );

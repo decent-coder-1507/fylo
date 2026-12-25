@@ -25,41 +25,31 @@ export default function CodePreview({ content, language, isTruncated }: CodePrev
     }
   };
 
-  // Simple, high-performance regex tokenizer for common language keywords and syntax
+  // Highlights each line in one pass. Running one regex after another would also match
+  // the class names in the markup that the earlier ones added.
   const highlightedCode = useMemo(() => {
-    const lines = content.split("\n");
-    
-    // JS/TS/Go/Python/Rust common keywords
-    const keywords = /\b(const|let|var|function|return|import|export|from|class|extends|interface|type|default|public|private|protected|async|await|try|catch|finally|if|else|switch|case|for|while|do|break|continue|new|in|instanceof|typeof|void|yield|package|func|def|fn|struct|impl|use|pub|let|mut|match|select|go|chan|range|map|nil|null|undefined|true|false)\b/g;
-    
-    // Comments
-    const commentRegex = /(\/\/.*|\/\*[\s\S]*?\*\/|#.*)/g;
-    
-    // Strings
-    const stringRegex = /(["'`])(.*?)\1/g;
-    
-    // Numbers
-    const numberRegex = /\b(\d+)\b/g;
+    const token =
+      /(["'`])(?:\\.|(?!\1).)*\1|(\/\/.*|\/\*.*?(?:\*\/|$)|#.*)|\b(const|let|var|function|return|import|export|from|class|extends|interface|type|default|public|private|protected|async|await|try|catch|finally|if|else|switch|case|for|while|do|break|continue|new|in|instanceof|typeof|void|yield|package|func|def|fn|struct|impl|use|pub|mut|match|select|go|chan|range|map|nil|null|undefined|true|false)\b|\b\d+\b/g;
 
-    return lines.map((line) => {
-      // Escape HTML special characters first
-      let escaped = line
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;");
+    const escapeHtml = (text: string) =>
+      text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-      // Apply highlighting tokens using span wrappers
-      escaped = escaped
-        // Highlight strings
-        .replace(stringRegex, '<span class="text-emerald-600 dark:text-emerald-400">$1$2$1</span>')
-        // Highlight comments (this may overlap, but works well for inline/single line)
-        .replace(commentRegex, '<span class="text-zinc-400 dark:text-zinc-500">$1</span>')
-        // Highlight keywords
-        .replace(keywords, '<span class="text-blue-600 dark:text-blue-400 font-semibold">$1</span>')
-        // Highlight numbers
-        .replace(numberRegex, '<span class="text-purple-600 dark:text-purple-400">$1</span>');
-
-      return escaped;
+    return content.split("\n").map((line) => {
+      let html = "";
+      let end = 0;
+      for (const match of line.matchAll(token)) {
+        const [text, quote, comment, keyword] = match;
+        const color = quote
+          ? "text-emerald-600 dark:text-emerald-400"
+          : comment
+            ? "text-zinc-400 dark:text-zinc-500"
+            : keyword
+              ? "text-blue-600 dark:text-blue-400 font-semibold"
+              : "text-purple-600 dark:text-purple-400";
+        html += `${escapeHtml(line.slice(end, match.index))}<span class="${color}">${escapeHtml(text)}</span>`;
+        end = match.index + text.length;
+      }
+      return html + escapeHtml(line.slice(end));
     });
   }, [content]);
 

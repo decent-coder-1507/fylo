@@ -1,12 +1,17 @@
 import { api } from "@/app/lib/axios";
+import { FileItem } from "@/types/file.types";
 
+// The API returns one page at a time (20 by default), so collect every page.
 export const getFiles = async (folderId?: string) => {
-    const res = await api.get("/files", {
-        params: {
-            folderId,
-        },
-    });
-    return res.data;
+    const files: FileItem[] = [];
+    let page = 1;
+    let totalPages = 1;
+    do {
+        const { data } = await api.get("/files", { params: { folderId, page, limit: 200 } });
+        files.push(...data.files);
+        totalPages = data.pagination.totalPages;
+    } while (page++ < totalPages);
+    return files;
 };
 
 export const uploadFile = async (

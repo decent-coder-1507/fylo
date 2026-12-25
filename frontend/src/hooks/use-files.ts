@@ -4,10 +4,7 @@ import { getFiles, uploadFile } from "@/services/files.services";
 export const useFiles = (folderId?: string) => {
     return useQuery({
         queryKey: ["files", folderId],
-        queryFn: async () => {
-            const data = await getFiles(folderId);
-            return Array.isArray(data) ? data : (data?.files || []);
-        },
+        queryFn: () => getFiles(folderId),
     });
 };
 
