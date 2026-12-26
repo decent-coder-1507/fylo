@@ -1,50 +1,22 @@
-import { Response } from "express";
-import { Readable } from "stream";
-import { pipeline } from "stream/promises";
 import prisma from "../../lib/db/prisma";
 import { HttpError } from "../../lib/http-error";
 import { withFolderLock } from "../../lib/lock";
 import { client } from "../../lib/telegram/client";
 import { withStallLimit, withTelegramRetries } from "../../lib/telegram/requests";
-import { findOwnMessages, readStoredFile, storedParts, StoredFile, telegramPeer, withStorage } from "../../lib/telegram/stored-file";
+import { findOwnMessages, storedParts, StoredFile, telegramPeer, withStorage } from "../../lib/telegram/stored-file";
 import { findFolder } from "../folders/folders.repository";
 import { deletePreviewAssets } from "../previews/previews.service";
+import { requireValidPath } from "./file-name";
+import { summarize, summaryFields } from "./file-summary";
 import { findFiles } from "./files.repository";
 import { ListFilesQuery } from "./files.types";
 
-const getStoredFile = async (fileId: string) => {
+export const getStoredFile = async (fileId: string) => {
     const file = await prisma.file.findUnique({ where: { id: fileId }, include: withStorage });
     if (!file) {
         throw new HttpError(404, "File not found");
     }
     return file;
-};
-
-/**
- * Streams a file to the response one stored part at a time, waiting for slow clients.
- * If a later part fails, the connection is closed so the client can tell the file is incomplete.
- */
-export const streamFileService = async (fileId: string, res: Response, options?: { inline?: boolean }) => {
-    const file = await getStoredFile(fileId);
-    const parts = readStoredFile(file);
-
-    // Fetch the first part before sending headers, so a missing file is reported as an error
-    const first = await parts.next();
-    const length = storedParts(file).length > 1 ? file.size : first.done ? 0 : first.value.length;
-
-    const disposition = options?.inline ? "inline" : "attachment";
-    const encodedName = encodeURIComponent(file.name);
-    res.setHeader("Content-Disposition", `${disposition}; filename="${encodedName}"; filename*=UTF-8''${encodedName}`);
-    res.setHeader("Content-Type", file.mimeType || "application/octet-stream");
-    if (length !== null) {
-        res.setHeader("Content-Length", length);
-    }
-
-    await pipeline(Readable.from((async function* () {
-        if (first.done) return;
-        yield first.value;
-        yield* parts;
-    })()), res);
 };
 
 export const getFileService = async (fileId: string) => {
@@ -95,5 +67,16 @@ export const deleteFileService = async (fileId: string) => {
         await deleteUnsharedMessages(await getStoredFile(fileId));
         await deletePreviewAssets(fileId);
         await prisma.file.delete({ where: { id: fileId } });
+    });
+};
+
+/** Changes a file's path within its folder. Only the record changes: Telegram keeps the name it was sent with. */
+export const renameFileService = async (fileId: string, newPath: unknown) => {
+    const name = requireValidPath(newPath);
+    const { folderId } = await getStoredFile(fileId);
+    return withFolderLock(folderId, async () => {
+        const taken = await prisma.file.findFirst({ where: { folderId, name, id: { not: fileId } } });
+        if (taken) throw new HttpError(409, `There is already a file called "${name}" here.`, "NAME_TAKEN");
+        return summarize(await prisma.file.update({ where: { id: fileId }, data: { name }, select: summaryFields }));
     });
 };

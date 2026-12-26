@@ -69,6 +69,50 @@ test("two visitors can't both take the last use of a link", async () => {
     assert.equal(link.useCount, 1);
 });
 
+test("looking at a share link does not use it up", async () => {
+    const file = await upload("peek.txt", Buffer.from("peek"));
+    const link = share(file.id, 1);
+    assert.equal((await call(`/share/${link.token}/download`, { method: "HEAD" })).status, 200);
+    assert.equal(link.useCount, 0);
+    assert.equal(await (await call(`/share/${link.token}/download`)).text(), "peek");
+});
+
+test("only a few visitors can download at once, so they can't take up all the memory", async () => {
+    const file = await upload("popular.txt", Buffer.from("popular"));
+    const link = share(file.id, null);
+    const { client } = await import("../src/lib/telegram/client.ts");
+    const { downloadMedia } = client as any;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let waiting = 0;
+    (client as any).downloadMedia = async (...args: any[]) => { waiting++; await gate; return downloadMedia(...args); };
+
+    const running = Array.from({ length: 10 }, () => call(`/share/${link.token}/download`));
+    while (waiting < 10) await new Promise((resolve) => setTimeout(resolve, 10));
+    const refused = await call(`/share/${link.token}/download`);
+    assert.equal(refused.status, 503);
+    assert.equal(link.useCount, 10, "a refused visitor does not use up the link");
+
+    (client as any).downloadMedia = downloadMedia;
+    assert.equal((await call(`/files/${file.id}/download`)).status, 200, "the owner is not affected");
+    release();
+    assert.ok((await Promise.all(running)).every((res) => res.status === 200));
+    assert.equal((await call(`/share/${link.token}/download`)).status, 200);
+});
+
+test("answers carry security headers, and other sites can't call the API", async () => {
+    for (const path of ["/health", "/folders", "/share/unknown"]) {
+        const res = await call(path);
+        assert.match(res.headers.get("content-security-policy")!, /default-src 'self'/);
+        assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+        assert.equal(res.headers.get("x-powered-by"), null);
+    }
+    const allowed = async (Origin: string) => (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/health`, { headers: { Origin } })).headers.get("access-control-allow-origin");
+    assert.equal(await allowed("http://localhost:3000"), "http://localhost:3000");
+    assert.equal(await allowed("https://evil.example"), null);
+    assert.equal(await allowed("http://localhost.evil.example"), null);
+});
+
 test("a share link has the limits it was asked for, and can be turned off", async () => {
     const file = await upload("limits.txt", Buffer.from("limits"));
     const create = (limits: object) => call("/share", { method: "POST", body: JSON.stringify({ fileId: file.id, ...limits }) });

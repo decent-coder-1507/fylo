@@ -1,11 +1,23 @@
 import { Request, Response } from "express";
 import { HttpError } from "../../lib/http-error";
+import { createDownloadTicket } from "../../middleware/download-ticket";
 import { searchFilesService } from "../search/search.service";
 import { checkFiles, repairFile } from "./files.integrity";
-import { deleteFileService, getFileService, listFilesService, streamFileService } from "./files.service";
+import { sendFile } from "./file-delivery";
+import { deleteFileService, getFileService, getStoredFile, listFilesService, renameFileService } from "./files.service";
 
 export const downloadFileController = async (req: Request, res: Response) => {
-    await streamFileService(req.params.id as string, res, { inline: req.query.inline === "true" });
+    await sendFile(req.params.id as string, req, res, { inline: req.query.inline === "true", allowRange: true });
+};
+
+export const createDownloadLinkController = async (req: Request, res: Response) => {
+    const { id } = await getStoredFile(req.params.id as string);
+    const { ticket, expiresAt } = createDownloadTicket(id);
+    res.json({ url: `/api/files/${id}/download?ticket=${ticket}${req.body?.inline ? "&inline=true" : ""}`, expiresAt });
+};
+
+export const renameFileController = async (req: Request, res: Response) => {
+    res.json(await renameFileService(req.params.id as string, req.body?.path));
 };
 
 export const getFileController = async (req: Request, res: Response) => {

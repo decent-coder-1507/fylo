@@ -111,15 +111,25 @@ export function findProblem(file: StoredFile, messages: Map<number, any>): { mis
     return null;
 }
 
-/** Reads a file one part at a time. Throws instead of returning bytes that are not the recorded size. */
-export async function* readStoredFile(file: StoredFile): AsyncGenerator<Buffer> {
+/**
+ * Reads a file one part at a time, or only the bytes from start up to end.
+ * Throws instead of returning bytes that are not the recorded size.
+ */
+export async function* readStoredFile(file: StoredFile, range?: { start: number; end: number }): AsyncGenerator<Buffer> {
     const parts = storedParts(file);
     const total = recordedSize(parts);
     if (file.size != null && total !== null && total !== file.size) {
         throw new StoredFileError(`Only ${total} of ${file.size} bytes of "${file.name}" are recorded. Run "fylo doctor" to check it.`);
     }
 
+    let offset = 0;
     for (const [index, part] of parts.entries()) {
+        if (range && offset >= range.end) return;
+        if (range && part.size !== null && offset + part.size <= range.start) {
+            offset += part.size;
+            continue;
+        }
+
         const message = (await fetchMessages(file.folder, [part.messageId])).get(part.messageId);
         if (!message) {
             throw new StoredFileError(`"${file.name}" is no longer in Telegram (part ${index + 1} of ${parts.length})`);
@@ -135,6 +145,7 @@ export async function* readStoredFile(file: StoredFile): AsyncGenerator<Buffer> 
         if (part.size !== null && data.length !== part.size && !reencoded) {
             throw new StoredFileError(`The stored copy of "${file.name}" is damaged. Run "fylo doctor" to check it.`);
         }
-        yield data;
+        yield range ? data.subarray(Math.max(0, range.start - offset), range.end - offset) : data;
+        offset += data.length;
     }
 }

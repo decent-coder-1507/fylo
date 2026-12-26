@@ -16,6 +16,8 @@ if (!env.accessToken) {
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
 const expected = digest(accessToken);
+/** For signing download tickets. Changing the access token ends them too. */
+export const ticketKey = digest(`download-ticket:${accessToken}`);
 
 /**
  * Only lets a request through when it carries the server's access token.
@@ -28,6 +30,8 @@ export const requireAccess = (req: Request, res: Response, next: NextFunction) =
         return next();
     }
 
+    // Don't wait for the rest of a request that is refused
+    res.set("Connection", "close");
     return res.status(401).json({
         error: "A valid access token is required.",
         // Lets the web app tell this apart from "Telegram is not connected", which is also a 401

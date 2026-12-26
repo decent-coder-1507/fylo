@@ -31,5 +31,12 @@ export const getShareLinkInfoController = async (req: Request, res: Response) =>
 };
 
 export const downloadShareLinkController = async (req: Request, res: Response) => {
-    await downloadSharedFile(req.params.token as string, res);
+    const token = req.params.token as string;
+    if (req.method === "HEAD") {
+        // Chat apps look at links before anyone opens them. That is not a download.
+        await describeSharedFile(token);
+        res.end();
+        return;
+    }
+    await downloadSharedFile(token, req, res);
 };

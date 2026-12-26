@@ -1,7 +1,8 @@
 import { Request, Response } from "express";
 import { HttpError } from "../../lib/http-error";
+import { describeFolder, listFolderEntries } from "./folder-entries";
 import { findFolders, findFolderWithFiles } from "./folders.repository";
-import { createFolderService, deleteFolderService } from "./folders.service";
+import { createFolderService, deleteFolderService, renameFolderService } from "./folders.service";
 
 export const createFolderController = async (req: Request, res: Response) => {
     res.status(201).json(await createFolderService(req.body?.name));
@@ -12,9 +13,27 @@ export const listFoldersController = async (_req: Request, res: Response) => {
 };
 
 export const getFolderByIdController = async (req: Request, res: Response) => {
+    if (req.query.files === "false") return res.json(await describeFolder(req.params.id as string));
     const folder = await findFolderWithFiles(req.params.id as string);
     if (!folder) throw new HttpError(404, "Folder not found");
     res.json(folder);
+};
+
+export const listFolderEntriesController = async (req: Request, res: Response) => {
+    const { path, q, sort, dir, cursor, limit } = req.query;
+    const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+    res.json(await listFolderEntries(req.params.id as string, {
+        path: text(path),
+        search: text(q)?.trim(),
+        sort: text(sort),
+        descending: dir === "desc",
+        cursor: text(cursor),
+        limit: Number(limit) >= 1 ? Math.floor(Number(limit)) : undefined,
+    }));
+};
+
+export const renameFolderController = async (req: Request, res: Response) => {
+    res.json(await renameFolderService(req.params.id as string, req.body?.name));
 };
 
 export const deleteFolderController = async (req: Request, res: Response) => {

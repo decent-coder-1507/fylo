@@ -1,17 +1,21 @@
 import prisma from "../../lib/db/prisma";
 import { HttpError } from "../../lib/http-error";
 import { withFolderLock } from "../../lib/lock";
-import { createTelegramFolderChannel, deleteTelegramFolderChannel } from "../../lib/telegram/channels";
+import { createTelegramFolderChannel, deleteTelegramFolderChannel, renameTelegramFolderChannel } from "../../lib/telegram/channels";
 import { deletePreviewAssets } from "../previews/previews.service";
 import { findFolder } from "./folders.repository";
 
 const MAX_NAME_LENGTH = 128; // Telegram's limit for a channel title
 
-export async function createFolderService(name: string) {
+function requireName(name: unknown): string {
     const title = typeof name === "string" ? name.trim() : "";
     if (!title) throw new HttpError(400, "A folder name is required");
     if (title.length > MAX_NAME_LENGTH) throw new HttpError(400, `Folder names can be up to ${MAX_NAME_LENGTH} characters`);
+    return title;
+}
 
+export async function createFolderService(name: unknown) {
+    const title = requireName(name);
     // Fail before creating a channel that nothing would remember
     await prisma.$queryRaw`SELECT 1`;
     const channel = await createTelegramFolderChannel(title);
@@ -45,4 +49,12 @@ export async function deleteFolderService(id: string) {
             prisma.folder.delete({ where: { id: folder.id } }),
         ]);
     });
+}
+
+export async function renameFolderService(id: string, name: unknown) {
+    const title = requireName(name);
+    const folder = await findFolder(id);
+    if (!folder) throw new HttpError(404, "Folder not found");
+    if (folder.name !== title) await renameTelegramFolderChannel(folder.telegramId.toString(), folder.accessHash ?? undefined, title);
+    return prisma.folder.update({ where: { id: folder.id }, data: { name: title } });
 }

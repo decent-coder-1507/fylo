@@ -23,7 +23,7 @@ if (env.serveWeb) {
     else console.log("ℹ️ The web app is not built, so only the API is served. To build it, run: npm run setup");
 }
 
-const server = app.listen(env.port, (error) => {
+const server = app.listen(env.port, env.host, (error) => {
     if (error) {
         const isTaken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
         console.error(isTaken ? `❌ Port ${env.port} is already in use. Stop the other program or set PORT.` : error);
@@ -31,7 +31,8 @@ const server = app.listen(env.port, (error) => {
     }
     // Only now is it certain that no other server is using this folder
     clearTempFiles();
-    console.log(`🚀 Fylo is running at http://localhost:${env.port}`);
+    const isLocal = env.host === "127.0.0.1";
+    console.log(`🚀 Fylo is running at http://localhost:${env.port}${isLocal ? ". Only this computer can open it. To change that, set HOST." : ""}`);
 
     // In the background, so the web app opens even when Telegram can't be reached
     initTelegram()

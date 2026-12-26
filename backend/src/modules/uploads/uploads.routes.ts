@@ -4,6 +4,7 @@ import { TEMP_DIR } from "../../lib/temp-files";
 import { PART_SIZE } from "./store-file";
 import {
     createUploadSessionController,
+    deleteUploadSessionController,
     getUploadSessionController,
     listUploadSessionsController,
     uploadFileController,
@@ -23,6 +24,7 @@ router.post(["/", "/upload"], receive("file", MAX_FILE_SIZE), uploadFileControll
 router.post("/sessions", createUploadSessionController);
 router.get("/sessions", listUploadSessionsController);
 router.get("/sessions/:id", getUploadSessionController);
+router.delete("/sessions/:id", deleteUploadSessionController);
 router.post("/sessions/:id/chunks/:index", receive("chunk", PART_SIZE), uploadSessionChunkController);
 router.post("/sessions/:id/verify", verifyUploadSessionController);
 

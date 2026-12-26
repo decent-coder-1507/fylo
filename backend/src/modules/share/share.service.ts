@@ -1,11 +1,14 @@
-import { Response } from "express";
+import { Request, Response } from "express";
 import prisma from "../../lib/db/prisma";
 import { HttpError } from "../../lib/http-error";
-import { streamFileService } from "../files/files.service";
+import { sendFile } from "../files/file-delivery";
 
 const DEFAULT_HOURS = 7 * 24;
 const MAX_HOURS = 366 * 24;
 const HOUR_MS = 60 * 60_000;
+/** Each download keeps up to two parts in memory, and anyone with a link can start one. */
+const MAX_DOWNLOADS_AT_ONCE = 10;
+let runningDownloads = 0;
 
 /** Reads an optional whole number. Anything else is refused, because a wrong limit must not become "no limit". */
 function optionalWhole(value: unknown, name: string, max: number): number | undefined {
@@ -55,23 +58,32 @@ export async function describeSharedFile(token: string) {
 }
 
 /** Sends a shared file. A download that fails on our side does not use up the link. */
-export async function downloadSharedFile(token: string, res: Response) {
+export async function downloadSharedFile(token: string, req: Request, res: Response) {
     const link = await findOpenLink(token);
+    if (runningDownloads >= MAX_DOWNLOADS_AT_ONCE) {
+        res.setHeader("Retry-After", "60");
+        throw new HttpError(503, "Too many people are downloading right now. Try again in a minute.");
+    }
 
-    // Claim the use first, so two visitors can't both take the last one
-    const claimed = await prisma.shareLink.updateMany({
-        where: { id: link.id, ...(link.maxUses !== null && { useCount: { lt: link.maxUses } }) },
-        data: { useCount: { increment: 1 } },
-    });
-    if (!claimed.count) throw new HttpError(404, "This link has been used as often as it allows");
-
+    runningDownloads++;
     try {
-        await streamFileService(link.fileId, res);
-    } catch (error: any) {
-        const visitorLeft = error?.code === "ERR_STREAM_PREMATURE_CLOSE";
-        if (!visitorLeft) {
-            await prisma.shareLink.updateMany({ where: { id: link.id }, data: { useCount: { decrement: 1 } } });
+        // Claim the use first, so two visitors can't both take the last one
+        const claimed = await prisma.shareLink.updateMany({
+            where: { id: link.id, ...(link.maxUses !== null && { useCount: { lt: link.maxUses } }) },
+            data: { useCount: { increment: 1 } },
+        });
+        if (!claimed.count) throw new HttpError(404, "This link has been used as often as it allows");
+
+        try {
+            await sendFile(link.fileId, req, res);
+        } catch (error: any) {
+            const visitorLeft = error?.code === "ERR_STREAM_PREMATURE_CLOSE";
+            if (!visitorLeft) {
+                await prisma.shareLink.updateMany({ where: { id: link.id }, data: { useCount: { decrement: 1 } } });
+            }
+            throw error;
         }
-        throw error;
+    } finally {
+        runningDownloads--;
     }
 }

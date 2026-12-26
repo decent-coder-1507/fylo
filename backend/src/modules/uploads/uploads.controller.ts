@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import { HttpError } from "../../lib/http-error";
 import { removeTempFile } from "../../lib/temp-files";
-import { completeSession, createSession, listSessions, requireSession, uploadChunk, uploadFile } from "./uploads.service";
+import { completeSession, createSession, deleteSession, listSessions, requireSession, uploadChunk, uploadFile } from "./uploads.service";
 import { ArtifactMetadata } from "./uploads.types";
 
 /** Form fields are text, so the metadata arrives as JSON. */
@@ -61,4 +61,9 @@ export const uploadSessionChunkController = async (req: Request, res: Response) 
 export const verifyUploadSessionController = async (req: Request, res: Response) => {
     const { file, deduplicated } = await completeSession(req.params.id as string);
     res.json({ ...file, deduplicated });
+};
+
+export const deleteUploadSessionController = async (req: Request, res: Response) => {
+    await deleteSession(req.params.id as string);
+    res.json({ success: true });
 };

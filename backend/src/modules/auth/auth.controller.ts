@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { HttpError } from "../../lib/http-error";
+import { forgetAccount } from "../status/status.service";
 import * as authService from "./auth.service";
 
 const required = (value: unknown, name: string): string => {
@@ -16,13 +17,19 @@ export const sendCodeController = async (req: Request, res: Response) => {
 };
 
 export const submitCodeController = async (req: Request, res: Response) => {
-    res.json(await authService.submitCode(required(req.body?.code, "The code").trim()));
+    const status = await authService.submitCode(required(req.body?.code, "The code").trim());
+    forgetAccount();
+    res.json(status);
 };
 
 export const submitPasswordController = async (req: Request, res: Response) => {
-    res.json(await authService.submitPassword(required(req.body?.password, "The password")));
+    const status = await authService.submitPassword(required(req.body?.password, "The password"));
+    forgetAccount();
+    res.json(status);
 };
 
 export const logoutController = async (_req: Request, res: Response) => {
-    res.json(await authService.logout());
+    const result = await authService.logout();
+    forgetAccount();
+    res.json(result);
 };

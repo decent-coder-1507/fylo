@@ -23,7 +23,11 @@ const readSession = () => {
 const session = new StringSession(readSession());
 
 /** Whoever has this file is signed in to the Telegram account, so only this user may read it. */
-export const saveSession = () => fs.writeFileSync(SESSION_FILE, session.save(), { encoding: "utf8", mode: 0o600 });
+export function saveSession(): void {
+    fs.writeFileSync(SESSION_FILE, session.save(), { encoding: "utf8", mode: 0o600 });
+    // The mode above only counts for a new file
+    fs.chmodSync(SESSION_FILE, 0o600);
+}
 export const forgetSession = () => fs.rmSync(SESSION_FILE, { force: true });
 
 let activeClient: TelegramClient | undefined;
@@ -32,6 +36,10 @@ let monitor: NodeJS.Timeout | undefined;
 let lastConnectedAt = 0;
 let retryAt = 0;
 let failures = 0;
+let lastError: string | undefined;
+
+/** Why Telegram can't be reached, if it can't. */
+export const connectionProblem = () => (activeClient?.connected ? undefined : lastError);
 
 function createClient(proxy: ProxyConfig | null, forSession = session): TelegramClient {
     if (!env.apiId || !env.apiHash) {
@@ -133,8 +141,10 @@ function connectOnce(): Promise<void> {
     connecting ??= connect()
         .then(() => {
             failures = 0;
+            lastError = undefined;
             lastConnectedAt = Date.now();
         }, (error) => {
+            lastError = error.message;
             retryAt = Date.now() + Math.min(CHECK_INTERVAL_MS * 2 ** failures++, MAX_RETRY_DELAY_MS);
             throw error;
         })

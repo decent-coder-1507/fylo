@@ -95,7 +95,16 @@ class SignIn {
 
 let signIn: SignIn | undefined;
 
-export async function getAuthStatus() {
+export const pendingSignIn = () => signIn && { status: signIn.status, error: signIn.error };
+
+export interface AuthStatus {
+    authenticated: boolean;
+    status: SignInStatus | "authenticated";
+    error?: string;
+    user?: { id: string; firstName?: string; lastName?: string; username?: string; phone?: string } | null;
+}
+
+export async function getAuthStatus(): Promise<AuthStatus> {
     const pending = { authenticated: false, status: signIn?.status ?? "idle", error: signIn?.error };
     try {
         if (!client.connected) return { ...pending, error: pending.error ?? "Telegram is not connected. The server keeps trying to reach it." };

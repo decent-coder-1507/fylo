@@ -4,7 +4,9 @@ import { Folder, Prisma, UploadSession } from "@prisma/client";
 import prisma from "../../lib/db/prisma";
 import { HttpError } from "../../lib/http-error";
 import { withFolderLock, withLock } from "../../lib/lock";
-import { fetchMessages, findProblem, storedParts, withStorage } from "../../lib/telegram/stored-file";
+import { client } from "../../lib/telegram/client";
+import { withStallLimit, withTelegramRetries } from "../../lib/telegram/requests";
+import { fetchMessages, findOwnMessages, findProblem, storedParts, telegramPeer, withStorage } from "../../lib/telegram/stored-file";
 import { sendDocument } from "../../lib/telegram/upload";
 import { scheduleAiProcessing } from "../ai-processing/ai-processing.service";
 import { findFolder } from "../folders/folders.repository";
@@ -259,5 +261,24 @@ export async function completeSession(sessionId: string) {
         });
         await startProcessing(file.id);
         return { file, deduplicated: false };
+    });
+}
+
+/** Drops an upload that will not be finished, with the parts Telegram already has. */
+export async function deleteSession(sessionId: string) {
+    return withLock(`session:${sessionId}`, async () => {
+        const { fileId, folderId, fileName, size, createdAt, plan } = await requireSession(sessionId);
+        if (fileId) throw new HttpError(409, "This upload is already finished. Delete the file instead.");
+
+        const stored = ((plan as unknown as UploadPlan | null)?.chunks ?? []).filter((chunk) => chunk.telegramMessageId);
+        const folder = folderId ? await findFolder(folderId) : null;
+        if (stored.length && (folder || !folderId)) {
+            const chunks = stored.map((chunk) => ({ chunkIndex: chunk.index, size: chunk.size, telegramMessageId: chunk.telegramMessageId! }));
+            const messageIds = await findOwnMessages({ name: fileName, size, telegramMessageId: 0, isChunked: true, folder, chunks, createdAt });
+            if (messageIds.length) {
+                await withTelegramRetries(() => withStallLimit(() => client.deleteMessages(telegramPeer(folder), messageIds, { revoke: true })));
+            }
+        }
+        await prisma.uploadSession.delete({ where: { id: sessionId } });
     });
 }

@@ -2,7 +2,8 @@ import { Router } from "express";
 import {
     listFilesController,
     getFileController,
-    downloadFileController,
+    createDownloadLinkController,
+    renameFileController,
     deleteFileController,
     searchFilesController,
     checkFilesController,
@@ -24,7 +25,8 @@ router.get("/search", searchFilesController);
 router.get("/", listFilesController);
 router.post("/check", checkFilesController);
 router.get("/:id", getFileController);
-router.get("/:id/download", downloadFileController);
+router.patch("/:id", renameFileController);
+router.post("/:id/download-link", createDownloadLinkController);
 router.post("/:id/repair", repairFileController);
 router.delete("/:id", deleteFileController);
 

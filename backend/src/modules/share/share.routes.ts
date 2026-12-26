@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { json, Router } from "express";
 import { requireAccess } from "../../middleware/require-access";
 import {
     createShareLinkController,
@@ -10,7 +10,7 @@ import {
 
 const router = Router();
 
-router.post("/", requireAccess, createShareLinkController);
+router.post("/", requireAccess, json(), createShareLinkController);
 router.get("/", requireAccess, listShareLinksController);
 router.delete("/:id", requireAccess, deleteShareLinkController);
 
