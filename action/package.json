@@ -1,0 +1,24 @@
+{
+  "name": "fylo-telegram-builds",
+  "version": "0.1.0",
+  "private": true,
+  "description": "GitHub Action that posts builds to a Telegram channel or group",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node24 --format=cjs --external:bufferutil --external:utf-8-validate --minify-syntax --legal-comments=none --outfile=dist/index.cjs",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "telegram": "^2.26.22"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
+  }
+}

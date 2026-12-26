@@ -194,7 +194,8 @@ Left:
 - Search passages, not whole files, and show the matching text with a link to its place.
 - Chat that cites its sources and remembers the conversation.
 - An MCP server, so AI agents can store, find and fetch artifacts with limited permissions.
-- A GitHub Action, and a compare view between two versions of a build.
+- A compare view between two versions of a build.
+- The test of the GitHub Action in `action/`, which posts Android builds to Telegram and works without a Fylo server. Offer it to about 30 open-source Android projects that already post builds by hand. If at least 5 still use it after two weeks, build on it. If not, stop. It needs a license and a first post on real Telegram before that.
 
 **Done when:** an agent can answer "which build introduced this config change?" from the vault, with a link.
 

@@ -1,0 +1,29 @@
+name: Post builds to Telegram
+description: Send APKs and other build files (up to 2 GB) to a Telegram channel, group or topic, with the version, commit and SHA-256
+branding: { icon: send, color: blue }
+inputs:
+  bot-token:
+    description: Token of your bot, from @BotFather. Keep it in a secret.
+    required: true
+  chat-id:
+    description: Channel or group, such as @my_channel or -1001234567890. The bot must be allowed to post there.
+    required: true
+  files:
+    description: Files to send, one path or pattern per line, such as app/build/outputs/apk/**/*.apk
+    required: true
+  topic-id:
+    description: Topic to post in, for groups with topics
+  message:
+    description: Text shown with the build. The first line of the commit message is used if this is empty.
+  api-id:
+    description: Only for files over 50 MB. From https://my.telegram.org
+  api-hash:
+    description: Only for files over 50 MB. From https://my.telegram.org. Keep it in a secret.
+outputs:
+  message-ids:
+    description: The IDs of the sent messages, as a JSON list
+  message-url:
+    description: Link to the first message
+runs:
+  using: node24
+  main: dist/index.cjs
