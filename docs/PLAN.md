@@ -173,6 +173,7 @@ Left:
 ### Phase 3: good to use
 
 Done:
+- A test on a real Telegram account with files of up to 23 MB: sync, continuing an interrupted upload, restore, sharing, and upload and delete in the web app.
 - A new web app with home, files, search, share links and settings, for desktop and phone, light and dark, and usable from the keyboard.
 - Uploads in parts that show real progress, can be paused, and go on after the page was closed.
 - Share links that can be limited, listed and turned off. Files can be renamed and moved.
@@ -183,7 +184,8 @@ Left:
 - Project pages with the history of builds.
 - A trash, so a deleted file can come back. It needs a decision on how long files stay in Telegram.
 - Removing the parts of large uploads that were never finished. They stay in Telegram until the upload is cancelled.
-- A test of the new web app on a real Telegram account.
+- Downloads send nothing until a whole 10 MB part has arrived. They should pass on each piece as it comes.
+- Downloads from a real Telegram account ran at 0.25 to 1.1 MB/s, most often at the low end, even when the internet connection was much faster. Telegram probably limits them. Find out whether that can be avoided.
 
 **Done when:** every item in the navigation works, and every status shown is real.
 
