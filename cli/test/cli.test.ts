@@ -7,12 +7,7 @@ import { createVault, packedAs } from "./vault.ts";
 
 const vault = await createVault();
 after(() => vault.close());
-beforeEach(() => {
-    vault.folders.length = 0;
-    vault.files.length = 0;
-    vault.onChunk = () => {};
-    vault.refuseUpload = () => false;
-});
+beforeEach(() => vault.reset());
 const target = (name: string) => path.join(vault.root, name);
 
 test("sync uploads what is new and then has nothing to do", async () => {

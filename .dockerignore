@@ -3,7 +3,7 @@
 **/.env
 **/.env.*
 **/.session*
-**/uploads
+backend/uploads
 **/*.tsbuildinfo
 .git
 cli

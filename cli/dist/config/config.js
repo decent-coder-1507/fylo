@@ -1,68 +1,31 @@
 import fs from "fs";
-import path from "path";
 import os from "os";
-const CONFIG_DIR = path.join(os.homedir(), ".fylo");
-const CONFIG_FILE = path.join(CONFIG_DIR, "config.json");
-const DEFAULT_CONFIG = {
-    apiUrl: "http://localhost:5000/api",
-    token: null,
-};
-/**
- * Returns the path to the configuration file.
- */
-export function getConfigFile() {
-    return CONFIG_FILE;
-}
-/**
- * Loads configuration from disk, creating a default one if none exists.
- */
-export function getConfig() {
-    let baseConfig = DEFAULT_CONFIG;
+import path from "path";
+export const CONFIG_FILE = path.join(os.homedir(), ".fylo", "config.json");
+const DEFAULTS = { apiUrl: "http://localhost:5000/api", token: null };
+/** The settings on disk, without those from the environment. */
+function readSaved() {
+    if (!fs.existsSync(CONFIG_FILE))
+        return DEFAULTS;
     try {
-        if (!fs.existsSync(CONFIG_DIR)) {
-            fs.mkdirSync(CONFIG_DIR, { recursive: true });
-        }
-        if (fs.existsSync(CONFIG_FILE)) {
-            const data = fs.readFileSync(CONFIG_FILE, "utf8");
-            const parsed = JSON.parse(data);
-            baseConfig = {
-                apiUrl: parsed.apiUrl || DEFAULT_CONFIG.apiUrl,
-                token: parsed.token !== undefined ? parsed.token : DEFAULT_CONFIG.token,
-            };
-        }
+        const { apiUrl, token } = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8"));
+        return { apiUrl: apiUrl || DEFAULTS.apiUrl, token: token || null };
     }
     catch (error) {
-        // Ignore read/parse errors, fallback to default
+        throw new Error(`The settings in ${CONFIG_FILE} can't be read. Correct or delete that file (${error.message})`);
     }
-    // Override with environment variables
-    const envApiUrl = process.env.FYLO_API_URL;
-    const envToken = process.env.FYLO_API_KEY || process.env.FYLO_TOKEN;
-    return {
-        apiUrl: envApiUrl || baseConfig.apiUrl,
-        token: envToken !== undefined ? envToken : baseConfig.token,
-    };
 }
-/**
- * Merges partial config values and persists the config on disk.
- */
-export function setConfig(updates) {
-    const current = getConfig();
-    const updated = { ...current, ...updates };
-    if (!fs.existsSync(CONFIG_DIR)) {
-        fs.mkdirSync(CONFIG_DIR, { recursive: true });
-    }
-    fs.writeFileSync(CONFIG_FILE, JSON.stringify(updated, null, 2), "utf8");
+/** The settings in use. Environment variables come first. */
+export function getConfig() {
+    const saved = readSaved();
+    const token = process.env.FYLO_API_KEY || process.env.FYLO_TOKEN;
+    return { apiUrl: process.env.FYLO_API_URL || saved.apiUrl, token: token?.trim() || saved.token };
 }
-/**
- * Clears the stored configuration.
- */
-export function clearConfig() {
-    if (fs.existsSync(CONFIG_FILE)) {
-        try {
-            fs.unlinkSync(CONFIG_FILE);
-        }
-        catch (err) {
-            console.error("Failed to delete config file:", err);
-        }
-    }
+/** Saves settings in a file only this user can read, because the token gives access to every file in the vault. */
+export function setConfig(changes) {
+    const settings = JSON.stringify({ ...readSaved(), ...changes }, null, 2);
+    fs.mkdirSync(path.dirname(CONFIG_FILE), { recursive: true, mode: 0o700 });
+    fs.rmSync(`${CONFIG_FILE}.new`, { force: true });
+    fs.writeFileSync(`${CONFIG_FILE}.new`, settings, { mode: 0o600 });
+    fs.renameSync(`${CONFIG_FILE}.new`, CONFIG_FILE);
 }

@@ -1,8 +1,19 @@
 {
   "name": "fylo-cli",
   "version": "1.0.0",
-  "description": "Fylo CLI - Smart Upload Platform Client",
+  "description": "Store builds and project files in your own Fylo vault, and get them back",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/decent-coder-1507/fylo.git",
+    "directory": "cli"
+  },
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "dist"
+  ],
   "bin": {
     "fylo": "./dist/bin/fylo.js"
   },
@@ -14,7 +25,8 @@
   "dependencies": {
     "chalk": "^5.6.2",
     "commander": "^12.0.0",
-    "hash-wasm": "^4.13.0"
+    "hash-wasm": "^4.13.0",
+    "ignore": "^7.0.18"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

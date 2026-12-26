@@ -1,53 +1,36 @@
-import { getConfig, setConfig, getConfigFile } from "../config/config.js";
+import { CONFIG_FILE, getConfig, setConfig } from "../config/config.js";
 import { logger } from "../utils/logger.js";
-/**
- * Registers configuration-related commands.
- */
+const KEYS = ["apiUrl", "token"];
+function requireKey(key) {
+    if (!KEYS.includes(key))
+        throw new Error(`There is no setting "${key}". Use one of: ${KEYS.join(", ")}`);
+    return key;
+}
 export function registerConfigCommands(program) {
-    const configCmd = program
-        .command("config")
-        .description("Manage CLI configuration settings");
-    configCmd
+    const config = program.command("config").description("Show or change the settings of this command line");
+    config
         .command("show")
-        .description("Show current configuration and config file path")
+        .description("Show the settings in use, and where they are saved")
         .action(() => {
-        const config = getConfig();
-        logger.info(`Config File: ${getConfigFile()}`);
-        logger.output(config, (res) => {
-            console.log(JSON.stringify(res, null, 2));
+        const { apiUrl, token } = getConfig();
+        logger.output({ file: CONFIG_FILE, apiUrl, hasToken: Boolean(token) }, (settings) => {
+            console.log(`File:   ${settings.file}`);
+            console.log(`apiUrl: ${settings.apiUrl}`);
+            console.log(`token:  ${settings.hasToken ? "set (to see it: fylo config get token)" : "not set"}`);
         });
     });
-    configCmd
+    config
         .command("set <key> <value>")
-        .description("Set a configuration key-value pair (e.g. set apiUrl http://localhost:5000/api)")
+        .description("Change a setting, for example: set apiUrl http://localhost:5000/api")
         .action((key, value) => {
-        const allowedKeys = ["apiUrl", "token"];
-        if (!allowedKeys.includes(key)) {
-            logger.fatal(`Invalid config key. Allowed keys: ${allowedKeys.join(", ")}`);
-        }
-        const updates = {};
-        if (key === "apiUrl") {
-            updates.apiUrl = value;
-        }
-        else if (key === "token") {
-            updates.token = value === "null" ? null : value;
-        }
-        setConfig(updates);
-        logger.output({ key, value }, () => {
-            console.log(`✔ Config key '${key}' successfully set to '${value}'`);
-        });
+        setConfig({ [requireKey(key)]: value === "null" ? null : value });
+        logger.output({ key, saved: true }, () => console.log(`✔ Saved ${key}.`));
     });
-    configCmd
+    config
         .command("get <key>")
-        .description("Get a specific configuration key value")
+        .description("Show one setting")
         .action((key) => {
-        const config = getConfig();
-        if (!(key in config)) {
-            logger.fatal(`Config key '${key}' does not exist.`);
-        }
-        const val = config[key];
-        logger.output({ [key]: val }, () => {
-            console.log(val);
-        });
+        const value = getConfig()[requireKey(key)];
+        logger.output({ [key]: value }, () => console.log(value));
     });
 }

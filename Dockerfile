@@ -1,4 +1,8 @@
-FROM node:24-slim AS build
+FROM node:24-slim AS base
+# Prisma needs OpenSSL to run migrations. While installing it also looks which version is there, to choose its engine.
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
+
+FROM base AS build
 WORKDIR /app
 COPY backend/package.json backend/package-lock.json backend/
 COPY frontend/package.json frontend/package-lock.json frontend/
@@ -9,12 +13,10 @@ RUN npm run build --prefix frontend && rm -rf frontend/.next/cache
 RUN npm prune --omit=dev --prefix backend && npm prune --omit=dev --prefix frontend
 RUN cd backend && npx prisma generate
 
-FROM node:24-slim
-# Prisma needs OpenSSL to run migrations
-RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
+FROM base
 COPY --from=build /app /app
 # The Telegram sign-in, previews and unfinished uploads are kept in the working directory, so make it a volume
-RUN mkdir /data && chown node:node /data
+RUN mkdir -p /data /app/frontend/.next/cache && chown node:node /data /app/frontend/.next/cache
 VOLUME /data
 WORKDIR /data
 USER node

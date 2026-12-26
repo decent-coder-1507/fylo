@@ -1,0 +1,2 @@
+# The same line endings on every system. Scripts and the Dockerfile break on Linux with others
+* text=auto eol=lf

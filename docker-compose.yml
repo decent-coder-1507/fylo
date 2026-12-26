@@ -22,7 +22,8 @@ services:
     volumes:
       - database:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U fylo"]
+      # Over the network, because Postgres only listens there once its first start is finished
+      test: ["CMD-SHELL", "pg_isready -U fylo -h 127.0.0.1"]
       interval: 3s
       retries: 20
     restart: unless-stopped

@@ -10,35 +10,24 @@ export function registerIndexCommands(program) {
         .command("export <file>")
         .description("Save the index to a file, so the vault can be rebuilt if the database is lost")
         .action(async (file) => {
-        try {
-            const destination = path.resolve(file);
-            const content = await api.exportIndex();
-            const { files, folders } = JSON.parse(content);
-            // Write beside it first, so a failure can't ruin the previous copy
-            fs.writeFileSync(`${destination}.fylo-partial`, content, { mode: 0o600 });
-            fs.renameSync(`${destination}.fylo-partial`, destination);
-            logger.output({ path: destination, folders: folders.length, files: files.length }, (res) => {
-                console.log(`✔ Saved the index of ${res.files} file(s) in ${res.folders} folder(s) to ${res.path}`);
-                console.log("It lists every file name, so keep it private, and keep it somewhere other than the server.");
-            });
-        }
-        catch (err) {
-            logger.fatal("Index export failed", err);
-        }
+        const destination = path.resolve(file);
+        const content = await api.exportIndex();
+        const { files, folders } = JSON.parse(content);
+        // Write beside it first, so a failure can't ruin the previous copy
+        fs.writeFileSync(`${destination}.fylo-partial`, content, { mode: 0o600 });
+        fs.renameSync(`${destination}.fylo-partial`, destination);
+        logger.output({ path: destination, folders: folders.length, files: files.length }, (res) => {
+            console.log(`✔ Saved the index of ${res.files} file(s) in ${res.folders} folder(s) to ${res.path}`);
+            console.log("It lists every file name, so keep it private, and keep it somewhere other than the server.");
+        });
     });
     index
         .command("import <file>")
         .description("Rebuild a lost database from a saved index. Existing entries are never changed")
         .action(async (file) => {
-        try {
-            const result = await api.importIndex(fs.readFileSync(path.resolve(file), "utf8"));
-            logger.output(result, (res) => {
-                console.log(`✔ Added ${res.added.files} file(s) and ${res.added.folders} folder(s). ${res.skipped.files} file(s) were already there.`);
-                console.log('Run "fylo doctor" to check them against Telegram.');
-            });
-        }
-        catch (err) {
-            logger.fatal("Index import failed", err);
-        }
+        logger.output(await api.importIndex(fs.readFileSync(path.resolve(file), "utf8")), (res) => {
+            console.log(`✔ Added ${res.added.files} file(s) and ${res.added.folders} folder(s). ${res.skipped.files} file(s) were already there.`);
+            console.log('Run "fylo doctor" to check them against Telegram.');
+        });
     });
 }

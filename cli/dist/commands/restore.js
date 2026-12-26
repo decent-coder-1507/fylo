@@ -3,10 +3,10 @@ import path from "path";
 import { pipeline } from "stream/promises";
 import zlib from "zlib";
 import { api, packedOriginal } from "../api/api-client.js";
+import { findChosenFolder } from "../api/folders.js";
 import { matchesChecksum } from "../utils/checksum.js";
+import { formatBytes, printTable } from "../utils/format.js";
 import { logger } from "../utils/logger.js";
-import { formatBytes } from "./upload.js";
-const DOWNLOAD_ATTEMPTS = 3;
 const NO_FOLDER = "No folder";
 async function targetOf(file) {
     if (file.name.endsWith(".gz")) {
@@ -29,31 +29,18 @@ export function resolveInside(root, name) {
     if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
         throw new Error("The name leads outside the target folder");
     }
-    if (process.platform === "win32" && /[<>:"|?*]/.test(name)) {
+    if (process.platform === "win32" && /[<>:"|?*\\]/.test(name)) {
         throw new Error("Windows does not allow this file name");
     }
     return target;
 }
-async function downloadWithRetry(file, destination) {
-    for (let attempt = 1;; attempt++) {
-        try {
-            return await api.downloadFile(file.id, destination);
-        }
-        catch (error) {
-            if (attempt === DOWNLOAD_ATTEMPTS)
-                throw error;
-            logger.warn(`${file.name}: ${error.message}. Trying again...`);
-            await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
-        }
-    }
-}
 /** Downloads next to the destination and moves the file into place only once it is verified. */
 async function save(file, target, destination) {
     const partial = `${destination}.fylo-partial`;
-    const unpacked = `${destination}.fylo-unpacked`;
+    const unpacked = `${destination}.unpacked.fylo-partial`;
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     try {
-        await downloadWithRetry(file, partial);
+        await api.downloadFile(file.id, partial);
         if (!(await isIntact(partial, file))) {
             throw new Error(`The stored copy is damaged. Run "fylo doctor --deep" to check it`);
         }
@@ -69,29 +56,15 @@ async function save(file, target, destination) {
         fs.rmSync(unpacked, { force: true });
     }
 }
-/** Finds a folder by name, or returns null. Refuses to guess when several share the name. */
-export async function findFolderByName(name) {
-    const matches = (await api.listFolders()).filter((folder) => folder.name.toLowerCase() === name.toLowerCase());
-    if (matches.length > 1) {
-        throw new Error(`Several folders are named "${name}". Use --folder with one of: ${matches.map((f) => f.id).join(", ")}`);
-    }
-    return matches[0] ?? null;
-}
-/** Finds the folder chosen with --folder or --name. */
-export async function findFolder(options) {
-    const folder = options.folder
-        ? (await api.listFolders()).find((folder) => folder.id === options.folder)
-        : await findFolderByName(options.name ?? "");
-    if (!folder) {
-        throw new Error(`There is no folder "${options.folder ?? options.name}". Run "fylo folders" to list them`);
-    }
-    return folder;
-}
-/** Pairs every folder in the vault with a directory name that is valid and unique on any system. */
+/**
+ * Pairs every folder in the vault with a directory name that is valid and unique on any system.
+ * Folders are taken in a fixed order, so two with the same name keep their directories in the next restore.
+ */
 function directoryNames(files) {
     const names = new Map();
     const used = new Set();
-    for (const file of files) {
+    const byFolder = [...files].sort((a, b) => (a.folderId ?? "").localeCompare(b.folderId ?? ""));
+    for (const file of byFolder) {
         if (names.has(file.folderId))
             continue;
         const clean = (file.folder?.name ?? NO_FOLDER).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/, "") || "_";
@@ -145,44 +118,31 @@ export function registerRestoreCommands(program) {
         .command("folders")
         .description("List the folders in your vault")
         .action(async () => {
-        try {
-            const folders = await api.listFolders();
-            logger.output(folders, (list) => {
-                if (list.length === 0)
-                    return console.log("There are no folders yet.");
-                for (const folder of list) {
-                    console.log(`${folder.id}  ${String(folder._count?.files ?? 0).padStart(6)} files  ${folder.name}`);
-                }
-            });
-        }
-        catch (err) {
-            logger.fatal("Failed to list folders", err);
-        }
+        logger.output(await api.listFolders(), (folders) => {
+            if (!folders.length)
+                return console.log("There are no folders yet.");
+            printTable(["ID", "FILES", "FOLDER"], folders.map((folder) => [folder.id, folder._count?.files ?? 0, folder.name]));
+        });
     });
     program
         .command("download <fileId>")
-        .description("Download one file and verify it")
-        .option("-o, --output <path>", "Where to save it. Defaults to its name in the current directory")
+        .description("Download one file and verify it. \"fylo ls\" shows the IDs")
+        .option("-o, --output <path>", "Where to save it: a file, or an existing folder. Defaults to its name in the current directory")
         .option("--overwrite", "Replace a local file that is different")
         .action(async (fileId, options) => {
-        try {
-            const file = await api.getFile(fileId);
-            const target = await targetOf(file);
-            const destination = options.output
-                ? path.resolve(options.output)
-                : resolveInside(process.cwd(), path.posix.basename(target.name));
-            if (fs.existsSync(destination) && !options.overwrite) {
-                logger.fatal(`${destination} already exists. Use --overwrite to replace it`);
-            }
-            logger.info(`Downloading ${target.name} (${formatBytes(file.size ?? 0)})...`);
-            await save(file, target, destination);
-            logger.output({ id: file.id, path: destination, verified: Boolean(file.checksum) }, (res) => {
-                console.log(`✔ Saved ${res.path}${res.verified ? " and verified its checksum" : " (it has no checksum to verify)"}`);
-            });
+        const file = await api.getFile(fileId);
+        const target = await targetOf(file);
+        const output = path.resolve(options.output ?? ".");
+        const isFolder = fs.statSync(output, { throwIfNoEntry: false })?.isDirectory();
+        const destination = isFolder ? resolveInside(output, path.posix.basename(target.name)) : output;
+        if (fs.existsSync(destination) && !options.overwrite) {
+            throw new Error(`${destination} already exists. Use --overwrite to replace it`);
         }
-        catch (err) {
-            logger.fatal("Download failed", err);
-        }
+        logger.info(`Downloading ${target.name} (${formatBytes(file.size)})...`);
+        await save(file, target, destination);
+        logger.output({ id: file.id, path: destination, verified: Boolean(file.checksum) }, (saved) => {
+            console.log(`✔ Saved ${saved.path}${saved.verified ? " and verified its checksum" : " (it has no checksum to verify)"}`);
+        });
     });
     program
         .command("restore <localDir>")
@@ -195,69 +155,63 @@ export function registerRestoreCommands(program) {
         .action(async (localDir, options) => {
         const root = path.resolve(localDir);
         if ([options.folder, options.name, options.all].filter(Boolean).length !== 1) {
-            logger.fatal("Choose what to restore with one of --folder <id>, --name <name> or --all");
+            throw new Error("Choose what to restore with one of --folder <id>, --name <name> or --all");
         }
-        try {
-            const folder = options.all ? null : await findFolder(options);
-            const files = await api.listFiles(folder?.id);
-            const directories = folder ? null : directoryNames(files);
-            const { plans, failed, older } = await planRestore(root, files, directories);
-            const result = {
-                directory: root,
-                dryRun: Boolean(options.dryRun),
-                restored: [],
-                unchanged: 0,
-                kept: [],
-                unverified: [],
-                failed,
-                olderVersionsSkipped: older,
-            };
-            for (const { file, error } of failed)
-                logger.error(`${file}: ${error}`);
-            logger.info(`Restoring ${plans.length} file(s) to ${root}`);
-            for (const { file, target, destination, label } of plans) {
-                try {
-                    if (fs.existsSync(destination)) {
-                        if (fs.statSync(destination).isDirectory())
-                            throw new Error("A folder with this name is in the way");
-                        if (await isIntact(destination, target)) {
-                            result.unchanged++;
-                            continue;
-                        }
-                        if (!options.overwrite) {
-                            result.kept.push(label);
-                            continue;
-                        }
+        const folder = await findChosenFolder(options);
+        const files = await api.listFiles({ folderId: folder?.id });
+        const { plans, failed, older } = await planRestore(root, files, folder ? null : directoryNames(files));
+        const result = {
+            directory: root,
+            dryRun: Boolean(options.dryRun),
+            restored: [],
+            unchanged: 0,
+            kept: [],
+            unverified: [],
+            failed,
+            olderVersionsSkipped: older,
+        };
+        for (const { file, error } of failed)
+            logger.error(`${file}: ${error}`);
+        logger.info(`Restoring ${plans.length} file(s) to ${root}`);
+        for (const { file, target, destination, label } of plans) {
+            try {
+                if (fs.existsSync(destination)) {
+                    if (fs.statSync(destination).isDirectory())
+                        throw new Error("A folder with this name is in the way");
+                    if (await isIntact(destination, target)) {
+                        result.unchanged++;
+                        continue;
                     }
-                    if (!options.dryRun)
-                        await save(file, target, destination);
-                    if (!file.checksum)
-                        result.unverified.push(label);
-                    result.restored.push(label);
-                    logger.info(`  ${options.dryRun ? "Would restore" : "✔"} ${label} (${formatBytes(target.size ?? 0)})`);
+                    if (!options.overwrite) {
+                        result.kept.push(label);
+                        continue;
+                    }
                 }
-                catch (error) {
-                    result.failed.push({ file: label, error: error.message });
-                    logger.error(label, error);
-                }
+                if (!options.dryRun)
+                    await save(file, target, destination);
+                if (!file.checksum)
+                    result.unverified.push(label);
+                result.restored.push(label);
+                logger.info(`  ${options.dryRun ? "Would restore" : "✔"} ${label} (${formatBytes(target.size)})`);
             }
-            const incomplete = result.failed.length > 0 || result.kept.length > 0;
-            if (incomplete)
-                process.exitCode = 1;
-            logger.output(result, (res) => {
-                console.log(`\n${res.dryRun ? "Would restore" : "Restored"}: ${res.restored.length}, already up to date: ${res.unchanged}, failed: ${res.failed.length}`);
-                if (res.kept.length)
-                    console.log(`Kept ${res.kept.length} local file(s) that differ from the vault. Use --overwrite to replace them:\n  ${res.kept.join("\n  ")}`);
-                if (res.unverified.length)
-                    console.log(`${res.unverified.length} file(s) have no checksum, so only their size was checked.`);
-                if (res.olderVersionsSkipped)
-                    console.log(`${res.olderVersionsSkipped} older version(s) with the same name were left out.`);
-                if (!incomplete && !res.dryRun)
-                    console.log("✔ Restore complete.");
-            });
+            catch (error) {
+                result.failed.push({ file: label, error: error.message });
+                logger.error(label, error);
+            }
         }
-        catch (err) {
-            logger.fatal("Restore failed", err);
-        }
+        const incomplete = result.failed.length > 0 || result.kept.length > 0;
+        if (incomplete)
+            process.exitCode = 1;
+        logger.output(result, (res) => {
+            console.log(`\n${res.dryRun ? "Would restore" : "Restored"}: ${res.restored.length}, already up to date: ${res.unchanged}, failed: ${res.failed.length}`);
+            if (res.kept.length)
+                console.log(`Kept ${res.kept.length} local file(s) that differ from the vault. Use --overwrite to replace them:\n  ${res.kept.join("\n  ")}`);
+            if (res.unverified.length)
+                console.log(`${res.unverified.length} file(s) have no checksum, so only their size was checked.`);
+            if (res.olderVersionsSkipped)
+                console.log(`${res.olderVersionsSkipped} older version(s) with the same name were left out.`);
+            if (!incomplete && !res.dryRun)
+                console.log("✔ Restore complete.");
+        });
     });
 }

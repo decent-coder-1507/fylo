@@ -1,101 +1,48 @@
 import chalk from "chalk";
+const isOn = (value) => value === "1" || value === "true";
+/** Progress and problems go to stderr. Only the result of a command goes to stdout, so scripts can read it. */
 class Logger {
-    isJsonMode = false;
-    isVerboseMode = false;
-    isColorEnabled = true;
-    init(options = {}) {
-        this.isJsonMode = options.json || process.env.FYLO_JSON === "true";
-        this.isVerboseMode = options.verbose || process.env.FYLO_VERBOSE === "true";
-        const hasNoColor = options.noColor || process.env.NO_COLOR !== undefined || !process.stdout.isTTY;
-        this.isColorEnabled = !hasNoColor;
+    isJson = isOn(process.env.FYLO_JSON);
+    isVerbose = isOn(process.env.FYLO_VERBOSE);
+    isColored = process.env.NO_COLOR === undefined && Boolean(process.stderr.isTTY);
+    init(options) {
+        this.isJson ||= Boolean(options.json);
+        this.isVerbose ||= Boolean(options.verbose);
+        this.isColored &&= options.color !== false;
     }
-    get isJson() {
-        return this.isJsonMode;
+    write(level, message, text, color) {
+        const line = this.isJson
+            ? JSON.stringify({ timestamp: new Date().toISOString(), level, message })
+            : this.isColored ? color(text) : text;
+        process.stderr.write(`${line}\n`);
     }
-    get isVerbose() {
-        return this.isVerboseMode;
+    info(message) {
+        this.write("INFO", message, message, (text) => text);
     }
-    get isColor() {
-        return this.isColorEnabled;
+    warn(message) {
+        this.write("WARN", message, `Warning: ${message}`, chalk.yellow);
     }
-    /**
-     * Info log. Written to stderr in JSON/non-JSON mode to prevent polluting stdout.
-     */
-    info(msg) {
-        if (this.isJsonMode) {
-            const logObj = { timestamp: new Date().toISOString(), level: "INFO", message: msg };
-            process.stderr.write(JSON.stringify(logObj) + "\n");
-        }
-        else {
-            process.stderr.write(msg + "\n");
-        }
+    error(message, error) {
+        const full = error ? `${message}: ${error.message ?? error}` : message;
+        this.write("ERROR", full, `Error: ${full}`, chalk.red);
+        if (this.isVerbose && error?.stack)
+            this.write("DEBUG", error.stack, error.stack, chalk.gray);
     }
-    /**
-     * Error log. Written to stderr.
-     */
-    error(msg, err) {
-        const errorMsg = err ? `${msg}: ${err.message || err}` : msg;
-        if (this.isJsonMode) {
-            const logObj = {
-                timestamp: new Date().toISOString(),
-                level: "ERROR",
-                message: errorMsg,
-                stack: err?.stack || undefined
-            };
-            process.stderr.write(JSON.stringify(logObj) + "\n");
-        }
-        else {
-            const formatted = this.isColorEnabled ? chalk.red(`❌ ${errorMsg}`) : `Error: ${errorMsg}`;
-            process.stderr.write(formatted + "\n");
-        }
+    /** Writes the result of a command: as JSON, or with the given function for people. */
+    output(result, print) {
+        if (this.isJson)
+            process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+        else
+            print(result);
     }
-    /**
-     * Warning log. Written to stderr.
-     */
-    warn(msg) {
-        if (this.isJsonMode) {
-            const logObj = { timestamp: new Date().toISOString(), level: "WARN", message: msg };
-            process.stderr.write(JSON.stringify(logObj) + "\n");
-        }
-        else {
-            const formatted = this.isColorEnabled ? chalk.yellow(`⚠️ ${msg}`) : `Warning: ${msg}`;
-            process.stderr.write(formatted + "\n");
-        }
-    }
-    /**
-     * Debug log. Written to stderr.
-     */
-    debug(msg) {
-        if (!this.isVerboseMode)
-            return;
-        if (this.isJsonMode) {
-            const logObj = { timestamp: new Date().toISOString(), level: "DEBUG", message: msg };
-            process.stderr.write(JSON.stringify(logObj) + "\n");
-        }
-        else {
-            const formatted = this.isColorEnabled ? chalk.gray(`[DEBUG] ${msg}`) : `[DEBUG] ${msg}`;
-            process.stderr.write(formatted + "\n");
-        }
-    }
-    /**
-     * Outputs the final structured result of a command to stdout.
-     * In JSON mode, this is stringified JSON.
-     * In standard mode, it calls the prettyPrinter callback.
-     */
-    output(result, prettyPrinter) {
-        if (this.isJsonMode) {
-            process.stdout.write(JSON.stringify(result, null, 2) + "\n");
-        }
-        else {
-            prettyPrinter(result);
-        }
-    }
-    /**
-     * Terminate the process with a failure status code.
-     */
-    fatal(msg, err, exitCode = 1) {
-        this.error(msg, err);
-        process.exit(exitCode);
+    /** Reports that a command failed. The process then ends by itself, because process.exit can crash Node on Windows. */
+    fail(error) {
+        const message = String(error?.message ?? error);
+        this.error(message);
+        if (this.isVerbose && error?.stack)
+            this.write("DEBUG", error.stack, error.stack, chalk.gray);
+        this.output({ error: message }, () => { });
+        process.exitCode = 1;
     }
 }
 export const logger = new Logger();

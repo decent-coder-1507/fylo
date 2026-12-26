@@ -16,10 +16,18 @@ function run(folder, command) {
     }
 }
 
+// The same range as "engines" in package.json
+const [major, minor] = process.versions.node.split(".").map(Number);
+if (major < 22 || (major === 22 && minor < 13) || major === 23) {
+    console.error(`Fylo needs Node.js 22.13 or newer, or 24 or newer. This is ${process.version}.`);
+    process.exit(1);
+}
+
 run("backend", "npm ci");
 run("backend", "npx prisma generate");
 run("frontend", "npm ci");
 run("frontend", "npm run build");
+run("cli", "npm ci");
 
 const settings = path.join(root, "backend", ".env");
 if (fs.existsSync(settings)) {

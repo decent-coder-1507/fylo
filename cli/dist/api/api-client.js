@@ -1,8 +1,7 @@
-import { getConfig } from "../config/config.js";
 import fs from "fs";
-import path from "path";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
+import { getConfig } from "../config/config.js";
 /** For a file an older version stored as .gz, the details of the file that was uploaded. Otherwise null. */
 export function packedOriginal(file) {
     const plan = file.uploadSession?.plan;
@@ -11,41 +10,116 @@ export function packedOriginal(file) {
     return isPacked ? original : null;
 }
 const FILES_PER_PAGE = 200;
+/** Long enough for a server to restart. */
+const RETRY_DELAYS_S = [1, 2, 4, 8, 16];
+/** A proxy's way of saying that the server is away or slow. 524 is Cloudflare's version of 504. */
+const RETRY_STATUSES = [502, 503, 504, 524];
+const CONNECTION_PROBLEMS = {
+    ECONNREFUSED: "nothing is running there. Start the server, or check the address with: fylo config get apiUrl",
+    ENOTFOUND: "there is no such address. Check it with: fylo config get apiUrl",
+    ERR_INVALID_URL: "this is not a valid address. Change it with: fylo config set apiUrl <address>",
+    ECONNRESET: "the connection was cut off",
+    UND_ERR_SOCKET: "the connection was cut off",
+    UND_ERR_HEADERS_TIMEOUT: "it took longer than 5 minutes to answer",
+};
+/** The server understood the request and refused it. */
+class ApiError extends Error {
+    status;
+    constructor(status, message) {
+        super(message);
+        this.status = status;
+    }
+}
+class ConnectionError extends Error {
+}
+const wait = (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+const url = (endpoint) => `${getConfig().apiUrl.replace(/\/+$/, "")}${endpoint}`;
+const id = encodeURIComponent;
+const notFylo = (response) => new ApiError(response.status, `${response.url} did not answer like a Fylo server. The address must end in /api`);
+async function readError(response) {
+    const body = await response.json().catch(() => null);
+    if (body?.code === "ACCESS_TOKEN_REQUIRED") {
+        return new ApiError(401, `${url("")} refused the access token. Run "fylo login", or check FYLO_TOKEN and FYLO_API_KEY`);
+    }
+    if (body?.error)
+        return new ApiError(response.status, body.error);
+    if (response.status === 404)
+        return notFylo(response);
+    const message = `${response.url} answered with HTTP ${response.status}`;
+    return RETRY_STATUSES.includes(response.status) ? new ConnectionError(message) : new ApiError(response.status, message);
+}
+async function readJson(response) {
+    const text = await response.text();
+    try {
+        return JSON.parse(text);
+    }
+    catch {
+        throw notFylo(response);
+    }
+}
 class ApiClient {
-    getHeaders() {
-        const config = getConfig();
-        const headers = {};
-        if (config.token) {
-            headers["Authorization"] = `Bearer ${config.token}`;
+    /** Whether the server has answered. Until then it is more likely to be off than restarting, so waiting is no use. */
+    isReachable = false;
+    /** Sends a request, waits out short interruptions, and turns any failure into a readable error. */
+    async request(endpoint, options = {}) {
+        const delays = options.repeatable === false ? [] : this.isReachable ? RETRY_DELAYS_S : RETRY_DELAYS_S.slice(0, 1);
+        for (let attempt = 0;; attempt++) {
+            try {
+                return await this.send(endpoint, options);
+            }
+            catch (error) {
+                if (!(error instanceof ConnectionError))
+                    throw error;
+                if (attempt >= delays.length) {
+                    this.isReachable = false;
+                    throw error;
+                }
+                await wait(delays[attempt]);
+            }
         }
-        return headers;
     }
-    getApiUrl(endpoint) {
-        const config = getConfig();
-        // Ensure no double slashes
-        const base = config.apiUrl.endsWith("/") ? config.apiUrl.slice(0, -1) : config.apiUrl;
-        const sub = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
-        return `${base}${sub}`;
-    }
-    /** Sends a request and turns an error response into a readable error. */
-    async request(endpoint, method = "GET", body) {
-        const res = await fetch(this.getApiUrl(endpoint), {
-            method,
-            headers: { ...(body !== undefined && { "Content-Type": "application/json" }), ...this.getHeaders() },
-            body,
-        });
-        if (!res.ok) {
-            const details = await res.json().catch(() => ({}));
-            throw new Error(details.error || `Request failed (HTTP ${res.status})`);
+    async send(endpoint, { method = "GET", json, body, headers, token, read = readJson }) {
+        const accessToken = token ?? getConfig().token;
+        try {
+            const response = await fetch(url(endpoint), {
+                method,
+                headers: {
+                    ...(json !== undefined && { "Content-Type": "application/json" }),
+                    ...(accessToken && { Authorization: `Bearer ${accessToken}` }),
+                    ...headers,
+                },
+                body: json === undefined ? body : JSON.stringify(json),
+            });
+            if (!response.ok)
+                throw await readError(response);
+            this.isReachable = true;
+            return await read(response);
         }
-        return res;
+        catch (error) {
+            // fetch reports every network problem as "fetch failed" or "terminated", with the reason in its cause
+            if (!(error instanceof TypeError) || !error.cause)
+                throw error;
+            const { code, message } = error.cause;
+            throw new ConnectionError(`Can't reach ${url("")}: ${CONNECTION_PROBLEMS[code ?? ""] ?? code ?? message}`);
+        }
     }
-    /** Lists every file in a folder, or in the whole vault. Throws rather than return a partial list. */
-    async listFiles(folderId) {
+    /** Slow work answers 200 early to keep the connection open, so a failure can also be in the body. */
+    async slowRequest(endpoint, options) {
+        const result = await this.request(endpoint, { method: "POST", ...options });
+        if (result.error)
+            throw new Error(result.error);
+        return result;
+    }
+    checkStatus(token) {
+        return this.request("/auth/status", { token });
+    }
+    /** Lists the files that match, or every file in the vault. Throws rather than return a partial list. */
+    async listFiles(filter = {}) {
+        const given = Object.entries(filter).filter((entry) => Boolean(entry[1]));
         const files = new Map();
         for (let page = 1;; page++) {
-            const query = new URLSearchParams({ page: String(page), limit: String(FILES_PER_PAGE), ...(folderId && { folderId }) });
-            const { files: batch, pagination } = await (await this.request(`/files?${query}`)).json();
+            const query = new URLSearchParams([...given, ["page", String(page)], ["limit", String(FILES_PER_PAGE)]]);
+            const { files: batch, pagination } = await this.request(`/files?${query}`);
             for (const file of batch)
                 files.set(file.id, file);
             if (page >= pagination.totalPages) {
@@ -56,257 +130,93 @@ class ApiClient {
             }
         }
     }
-    async getFile(id) {
-        return (await this.request(`/files/${encodeURIComponent(id)}`)).json();
+    searchFiles(query, limit, folderId) {
+        return this.request(`/files/search?${new URLSearchParams({ query, limit: String(limit), ...(folderId && { folderId }) })}`);
+    }
+    getFile(fileId) {
+        return this.request(`/files/${id(fileId)}`);
     }
     /** Streams a file to disk. */
-    async downloadFile(id, destination) {
-        const res = await this.request(`/files/${encodeURIComponent(id)}/download`);
-        await pipeline(res.body ? Readable.fromWeb(res.body) : Readable.from([]), fs.createWriteStream(destination));
-    }
-    /** Slow work answers 200 early to keep the connection open, so a failure can also be in the body. */
-    async slowRequest(endpoint, body) {
-        const result = await (await this.request(endpoint, "POST", body)).json();
-        if (result.error)
-            throw new Error(result.error);
-        return result;
-    }
-    async checkFiles(ids, deep = false) {
-        return this.slowRequest("/files/check", JSON.stringify({ ids, deep }));
-    }
-    async repairFile(id) {
-        return this.slowRequest(`/files/${encodeURIComponent(id)}/repair`);
-    }
-    async exportIndex() {
-        return (await this.request("/index")).text();
-    }
-    async importIndex(index) {
-        return (await this.request("/index", "POST", index)).json();
-    }
-    /**
-     * Verifies connection and checks auth status.
-     */
-    async checkStatus() {
-        const url = this.getApiUrl("/auth/status");
-        const res = await fetch(url, {
-            headers: this.getHeaders(),
+    downloadFile(fileId, destination) {
+        return this.request(`/files/${id(fileId)}/download`, {
+            read: (response) => pipeline(response.body ? Readable.fromWeb(response.body) : Readable.from([]), fs.createWriteStream(destination)),
         });
-        if (!res.ok) {
-            throw new Error(`Server returned HTTP ${res.status}: ${res.statusText}`);
-        }
-        return res.json();
     }
-    async createSession(fileName, size, mimeType, folderId, checksum, artifactMetadata) {
-        const url = this.getApiUrl("/uploads/sessions");
-        const res = await fetch(url, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                ...this.getHeaders(),
-            },
-            body: JSON.stringify({ fileName, size, mimeType, folderId, checksum, artifactMetadata }),
-        });
-        if (!res.ok) {
-            const body = await res.json().catch(() => ({}));
-            throw new Error(body.error || `Failed to create session (HTTP ${res.status})`);
-        }
-        return res.json();
-    }
-    /**
-     * Gets session status and details.
-     */
-    async getSession(id) {
-        const url = this.getApiUrl(`/uploads/sessions/${id}`);
-        const res = await fetch(url, {
-            headers: this.getHeaders(),
-        });
-        if (!res.ok) {
-            const body = await res.json().catch(() => ({}));
-            throw new Error(body.error || `Failed to retrieve session (HTTP ${res.status})`);
-        }
-        return res.json();
-    }
-    /**
-     * Lists recent upload sessions.
-     */
-    async listSessions() {
-        const url = this.getApiUrl("/uploads/sessions");
-        const res = await fetch(url, {
-            headers: this.getHeaders(),
-        });
-        if (!res.ok) {
-            throw new Error(`Failed to list sessions (HTTP ${res.status})`);
-        }
-        return res.json();
-    }
-    async uploadFile(filePath, folderId, sessionId, artifactMetadata, customFileName) {
-        const absolutePath = path.resolve(filePath);
-        if (!fs.existsSync(absolutePath)) {
-            throw new Error(`File not found: ${filePath}`);
-        }
-        const stats = fs.statSync(absolutePath);
-        const fileName = customFileName || path.basename(absolutePath);
-        const fileBuffer = fs.readFileSync(absolutePath);
-        const blob = new Blob([fileBuffer]);
-        const formData = new FormData();
-        formData.append("file", blob, fileName);
-        if (folderId) {
-            formData.append("folderId", folderId);
-        }
-        if (sessionId) {
-            formData.append("sessionId", sessionId);
-        }
-        if (artifactMetadata) {
-            formData.append("artifactMetadata", JSON.stringify(artifactMetadata));
-        }
-        const url = this.getApiUrl("/uploads");
-        const res = await fetch(url, {
-            method: "POST",
-            headers: this.getHeaders(),
-            body: formData,
-        });
-        if (!res.ok) {
-            const body = await res.json().catch(() => ({}));
-            throw new Error(body.error || `Upload failed (HTTP ${res.status})`);
-        }
-        return res.json();
-    }
-    /**
-     * Uploads a specific chunk of a session with integrity header.
-     */
-    async uploadChunk(sessionId, index, buffer, checksum) {
-        const formData = new FormData();
-        const blob = new Blob([buffer]);
-        formData.append("chunk", blob, `part-${index}`);
-        const url = this.getApiUrl(`/uploads/sessions/${sessionId}/chunks/${index}`);
-        const res = await fetch(url, {
-            method: "POST",
-            headers: {
-                "x-chunk-checksum": checksum,
-                ...this.getHeaders(),
-            },
-            body: formData,
-        });
-        if (!res.ok) {
-            const body = await res.json().catch(() => ({}));
-            throw new Error(body.error || `Chunk ${index} upload failed (HTTP ${res.status})`);
-        }
-        return res.json();
-    }
-    /**
-     * Verifies and completes a chunked upload session.
-     */
-    async verifySession(sessionId) {
-        const url = this.getApiUrl(`/uploads/sessions/${sessionId}/verify`);
-        const res = await fetch(url, {
-            method: "POST",
-            headers: this.getHeaders(),
-        });
-        if (!res.ok) {
-            const body = await res.json().catch(() => ({}));
-            throw new Error(body.error || `Session verification failed (HTTP ${res.status})`);
-        }
-        return res.json();
-    }
-    /**
-     * Retrieves all grouped developer projects.
-     */
-    async getProjects() {
-        const url = this.getApiUrl("/artifacts/projects");
-        const res = await fetch(url, {
-            headers: this.getHeaders(),
-        });
-        if (!res.ok) {
-            throw new Error(`Failed to fetch projects (HTTP ${res.status})`);
-        }
-        return res.json();
-    }
-    /**
-     * Retrieves all versions for a project.
-     */
-    async getProjectVersions(projectName) {
-        const url = this.getApiUrl(`/artifacts/projects/${encodeURIComponent(projectName)}/versions`);
-        const res = await fetch(url, {
-            headers: this.getHeaders(),
-        });
-        if (!res.ok) {
-            throw new Error(`Failed to fetch project versions (HTTP ${res.status})`);
-        }
-        return res.json();
-    }
-    /**
-     * Retrieves tags summary.
-     */
-    async getArtifactTags() {
-        const url = this.getApiUrl("/artifacts/tags");
-        const res = await fetch(url, {
-            headers: this.getHeaders(),
-        });
-        if (!res.ok) {
-            throw new Error(`Failed to fetch tags (HTTP ${res.status})`);
-        }
-        return res.json();
-    }
-    /**
-     * Gets a folder details including its files.
-     */
-    async getFolder(folderId) {
-        const url = this.getApiUrl(`/folders/${folderId}`);
-        const res = await fetch(url, {
-            headers: this.getHeaders(),
-        });
-        if (!res.ok) {
-            const body = await res.json().catch(() => ({}));
-            throw new Error(body.error || `Failed to retrieve folder details (HTTP ${res.status})`);
-        }
-        return res.json();
-    }
-    /**
-     * Creates a new folder.
-     */
-    async createFolder(name) {
-        const url = this.getApiUrl("/folders");
-        const res = await fetch(url, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                ...this.getHeaders(),
-            },
-            body: JSON.stringify({ name }),
-        });
-        if (!res.ok) {
-            const body = await res.json().catch(() => ({}));
-            throw new Error(body.error || `Failed to create folder (HTTP ${res.status})`);
-        }
-        return res.json();
-    }
-    /**
-     * Lists all folders.
-     */
-    async listFolders() {
-        const url = this.getApiUrl("/folders");
-        const res = await fetch(url, {
-            headers: this.getHeaders(),
-        });
-        if (!res.ok) {
-            throw new Error(`Failed to list folders (HTTP ${res.status})`);
-        }
-        return res.json();
-    }
-    /**
-     * Deletes a remote file by ID.
-     */
+    /** Succeeds if the file is already gone, for example because the answer to an earlier try was lost. */
     async deleteFile(fileId) {
-        const url = this.getApiUrl(`/files/${fileId}`);
-        const res = await fetch(url, {
-            method: "DELETE",
-            headers: this.getHeaders(),
+        await this.request(`/files/${id(fileId)}`, { method: "DELETE" }).catch((error) => {
+            if (!(error instanceof ApiError && error.status === 404))
+                throw error;
         });
-        if (!res.ok) {
-            const body = await res.json().catch(() => ({}));
-            throw new Error(body.error || `Failed to delete file (HTTP ${res.status})`);
-        }
-        return res.json();
+    }
+    checkFiles(ids, deep = false) {
+        return this.slowRequest("/files/check", { json: { ids, deep } });
+    }
+    repairFile(fileId) {
+        return this.slowRequest(`/files/${id(fileId)}/repair`, { repeatable: false });
+    }
+    exportIndex() {
+        return this.request("/index", { read: (response) => response.text() });
+    }
+    importIndex(index) {
+        return this.slowRequest("/index", { body: index, headers: { "Content-Type": "application/json" }, repeatable: false });
+    }
+    createSession(details) {
+        return this.request("/uploads/sessions", { method: "POST", json: details });
+    }
+    getSession(sessionId) {
+        return this.request(`/uploads/sessions/${id(sessionId)}`);
+    }
+    listSessions(filter = {}) {
+        return this.request(`/uploads/sessions?${new URLSearchParams(filter)}`);
+    }
+    /** Drops an upload that will not be finished, with the parts that were already stored. */
+    deleteSession(sessionId) {
+        return this.request(`/uploads/sessions/${id(sessionId)}`, { method: "DELETE" });
+    }
+    /** Sends a whole file. The server stores a session's file only once, so this can be repeated. */
+    uploadFile(session, content) {
+        const body = new FormData();
+        body.append("sessionId", session.id);
+        body.append("file", new Blob([content]), session.fileName);
+        return this.request("/uploads", { method: "POST", body });
+    }
+    async uploadPart(sessionId, index, content, checksum) {
+        const body = new FormData();
+        body.append("chunk", new Blob([content]), `part-${index}`);
+        await this.request(`/uploads/sessions/${id(sessionId)}/chunks/${index}`, { method: "POST", body, headers: { "x-chunk-checksum": checksum } });
+    }
+    /** Turns the parts of a large file into a file. */
+    completeSession(sessionId) {
+        return this.request(`/uploads/sessions/${id(sessionId)}/verify`, { method: "POST" });
+    }
+    listFolders() {
+        return this.request("/folders");
+    }
+    getFolder(folderId) {
+        return this.request(`/folders/${id(folderId)}`);
+    }
+    /** Asks the server to reuse a folder with this name, in case another machine creates it at the same moment. */
+    createFolder(name) {
+        return this.request("/folders", { method: "POST", json: { name, reuse: true } });
+    }
+    createShareLink(details) {
+        return this.request("/share", { method: "POST", json: details, repeatable: false });
+    }
+    listShareLinks(fileId) {
+        return this.request(`/share?${new URLSearchParams(fileId ? { fileId } : {})}`);
+    }
+    async deleteShareLink(linkId) {
+        await this.request(`/share/${id(linkId)}`, { method: "DELETE" });
+    }
+    getProjects() {
+        return this.request("/artifacts/projects");
+    }
+    getProjectVersions(projectName) {
+        return this.request(`/artifacts/projects/${id(projectName)}/versions`);
+    }
+    getArtifactTags() {
+        return this.request("/artifacts/tags");
     }
 }
 export const api = new ApiClient();
