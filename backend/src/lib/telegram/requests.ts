@@ -13,12 +13,14 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  */
 export async function withStallLimit<T>(work: (onProgress: any) => Promise<T>, limitMs = STALL_LIMIT_MS): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
+    let isOver = false;
     let giveUp!: (error: Error) => void;
     const stalled = new Promise<never>((_, reject) => { giveUp = reject; });
 
     // GramJS stops an upload when it sees isCanceled, so the abandoned attempt can't post its message later
     const onProgress = Object.assign(() => {
         clearTimeout(timer);
+        if (isOver) return; // Parts that were still on their way when the work failed report progress too
         timer = setTimeout(() => {
             onProgress.isCanceled = true;
             giveUp(new Error("Telegram stopped answering"));
@@ -29,6 +31,7 @@ export async function withStallLimit<T>(work: (onProgress: any) => Promise<T>, l
     try {
         return await Promise.race([work(onProgress), stalled]);
     } finally {
+        isOver = true;
         clearTimeout(timer);
     }
 }

@@ -109,9 +109,16 @@ export async function install() {
   };
   client.getMessages = async (t: any, { ids }: any) => ids.map((id: number) => {
     const buf = box(chan(t)).get(id);
-    return buf && { id, date: Math.floor(Date.now() / 1000), media: photos.has(buf) ? { photo: {} } : { document: { size: BigInt(buf.length) } }, buf };
+    return buf && { id, date: Math.floor(Date.now() / 1000), media: photos.has(buf) ? { photo: {} } : { document: { id: buf, size: BigInt(buf.length) } }, buf };
   });
   client.downloadMedia = async (m: any) => m.buf;
+  // Files come in pieces, and the first piece is the slowest. Tests that replace downloadMedia see one call for each file.
+  client.iterDownload = async function* ({ file, offset, requestSize }: any) {
+    const start = Number(offset);
+    const whole = start === 0 ? await client.downloadMedia({ buf: file.id }) : file.id;
+    if (start === 0 && file.id.length > requestSize) await new Promise((resolve) => setTimeout(resolve, 20));
+    yield whole.subarray(start, start + requestSize);
+  };
   client.deleteMessages = async (t: any, ids: number[]) => {
     for (const id of ids) if (!box(chan(t)).delete(id) && t === "me") box("private").delete(id);
   };

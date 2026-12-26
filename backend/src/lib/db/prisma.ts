@@ -40,8 +40,8 @@ const createPrismaClient = () => {
         keepAlive: true,
     });
 
-    // Without a listener, losing an idle connection would stop the process
-    pool.on("error", (error) => console.error("⚠️ Unexpected error on an idle database connection:", error));
+    // Without a listener, losing an idle connection would stop the process. The error itself carries the connection's settings, so only log its message
+    pool.on("error", (error) => console.error("⚠️ Lost an idle database connection:", error.message));
 
     return new PrismaClient({ adapter: new PrismaPg(pool) }).$extends({
         query: {

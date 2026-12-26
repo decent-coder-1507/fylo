@@ -1,6 +1,7 @@
 import { Api } from "telegram";
 import bigInt from "big-integer";
 import { client } from "./client";
+import { downloadContent } from "./download";
 import { withStallLimit } from "./requests";
 
 /** The parts of a File record that say where its bytes are. */
@@ -135,7 +136,7 @@ export async function* readStoredFile(file: StoredFile, range?: { start: number;
             throw new StoredFileError(`"${file.name}" is no longer in Telegram (part ${index + 1} of ${parts.length})`);
         }
 
-        const data = await withStallLimit((progressCallback) => client.downloadMedia(message, { progressCallback }));
+        const data = await downloadContent(message);
         if (!Buffer.isBuffer(data)) {
             throw new Error(`Telegram returned no content for "${file.name}" (part ${index + 1} of ${parts.length})`);
         }
