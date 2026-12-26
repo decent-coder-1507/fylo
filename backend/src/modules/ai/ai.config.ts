@@ -1,5 +1,4 @@
 import { GoogleGenAI } from "@google/genai";
-import { QdrantClient } from "@qdrant/js-client-rest";
 import dotenv from "dotenv";
 
 // Ensure environment variables are loaded
@@ -10,13 +9,16 @@ export const aiConfig = {
     flashModel: process.env.GEMINI_FLASH_MODEL || "gemini-2.5-flash",
     proModel: process.env.GEMINI_PRO_MODEL || "gemini-2.5-pro",
     embeddingModel: process.env.GEMINI_EMBEDDING_MODEL || "gemini-embedding-2",
-    qdrantUrl: process.env.QDRANT_URL || "http://localhost:6333",
-    qdrantApiKey: process.env.QDRANT_API_KEY || "",
 };
 
-// Log warning if API key is missing
+/** Long enough to tell files apart, and a quarter of the storage of the full 3072. */
+export const EMBEDDING_DIMENSIONS = 768;
+
+/** Saved with every vector. Files are embedded again when it changes. */
+export const embeddingKey = `${aiConfig.embeddingModel}/${EMBEDDING_DIMENSIONS}`;
+
 if (!aiConfig.geminiApiKey) {
-    console.warn("⚠️ [AI Config] GEMINI_API_KEY is not defined. GenAI calls will fail.");
+    console.log("ℹ️ AI features are off. Set GEMINI_API_KEY to turn on summaries, semantic search and chat.");
 }
 
 // 1. Centralized Gemini client initialization
@@ -28,19 +30,7 @@ export function getGeminiClient(): GoogleGenAI {
     return geminiClient;
 }
 
-// 2. Centralized Qdrant client initialization
-let qdrantClient: QdrantClient | null = null;
-export function getQdrantClient(): QdrantClient {
-    if (!qdrantClient) {
-        qdrantClient = new QdrantClient({
-            url: aiConfig.qdrantUrl,
-            ...(aiConfig.qdrantApiKey ? { apiKey: aiConfig.qdrantApiKey } : {}),
-        });
-    }
-    return qdrantClient;
-}
-
-// 3. Centralized Model Registry
+// 2. Centralized Model Registry
 export type ModelType = "flash" | "pro" | "embedding";
 
 export const modelRegistry = {

@@ -1,7 +1,8 @@
 import prisma from "../../lib/db/prisma";
 import { 
     globalAiService, 
-    globalVectorStore, 
+    aiConfig,
+    findSimilarFiles,
     chatResponseSchema, 
     CHAT_INSTRUCTION, 
     ChatResponseOutput 
@@ -19,38 +20,24 @@ export const chatService = async (params: ChatRequest): Promise<ChatResponseOutp
         };
     }
 
+    if (!aiConfig.geminiApiKey) {
+        return {
+            answer: "AI features are off on this server. Set GEMINI_API_KEY to use chat.",
+            confidence: "none",
+            citations: []
+        };
+    }
+
     // 1. Generate Query Embedding
     console.log(`💬 [ChatService] Embedding user query: "${query}"`);
     const embeddingResponse = await globalAiService.embed({ text: query });
     const queryVector = embeddingResponse.values;
 
-    // 2. Retrieve context documents from Qdrant Vector DB
-    console.log(`💬 [ChatService] Fetching matching vectors from Qdrant...`);
-    const filter = fileId ? {
-        must: [
-            {
-                key: "fileId",
-                match: { value: fileId }
-            }
-        ]
-    } : folderId ? {
-        must: [
-            {
-                key: "folderId",
-                match: { value: folderId }
-            }
-        ]
-    } : undefined;
-
-    const vectorResults = await globalVectorStore.search(queryVector, {
-        limit,
-        filter
-    });
-
-    const fileIds = vectorResults.map(r => r.id);
+    // 2. Find the files closest to the question
+    const matches = await findSimilarFiles(queryVector, { limit, folderId: fileId ? undefined : folderId, fileId });
+    const fileIds = matches.map((match) => match.fileId);
 
     if (fileIds.length === 0) {
-        console.warn(`💬 [ChatService] No matching vectors found in Qdrant.`);
         return {
             answer: "I could not find any relevant information in the uploaded files.",
             confidence: "none",

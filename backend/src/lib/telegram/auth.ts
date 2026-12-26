@@ -1,5 +1,21 @@
 import { client } from "./client";
 
+/** Whether files can be read from Telegram right now. */
+export const isTelegramReady = async (): Promise<boolean> => {
+    if (!client.connected) return false;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+        return await Promise.race([
+            client.isUserAuthorized(),
+            new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), 10_000); }),
+        ]);
+    } catch {
+        return false;
+    } finally {
+        clearTimeout(timer);
+    }
+};
+
 export const initTelegram = async () => {
     // 1. Connect to Telegram servers
     await client.connect();

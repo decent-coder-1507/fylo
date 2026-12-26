@@ -1,7 +1,7 @@
 import { AiProcessingStatus } from "@prisma/client";
 import prisma from "../../lib/db/prisma";
 import { extractFileContent } from "./content-extraction.service";
-import { globalAiProcessingQueueClient } from "./ai-processing.queue";
+import { aiLane } from "../jobs/job-lane";
 import {
     globalAiService,
     knowledgeProcessingSchema,
@@ -9,54 +9,38 @@ import {
     buildKnowledgeProcessingPrompt,
     KnowledgeProcessingOutput,
     aiConfig,
-    globalVectorStore,
+    AiAuthError,
+    AiRateLimitError,
+    saveEmbedding,
 } from "../ai";
 
-const PROCESSING_LEASE_MS = 15 * 60 * 1000;
+export const PROCESSING_LEASE_MS = 15 * 60 * 1000;
+export const AI_OFF_REASON = "GEMINI_API_KEY is not configured";
+/** The embedding model reads about 8,000 tokens. */
+const MAX_EMBEDDING_CHARS = 24_000;
 
-/**
- * Records and publishes work after a file is committed. Queue availability is deliberately
- * isolated from the upload response; unqueued PENDING records are recovered by the worker.
- */
-export async function enqueueAiProcessing(fileId: string): Promise<void> {
-    const job = await prisma.fileAiProcessing.upsert({
-        where: { fileId },
-        create: { fileId, status: AiProcessingStatus.PENDING },
-        update: {},
-    });
-
-    if (job.status !== AiProcessingStatus.PENDING) return;
-
-    const published = await globalAiProcessingQueueClient.publish(fileId);
-    if (!published) {
-        console.warn(`[AiProcessing] Queue is saturated for file ${fileId}; its durable PENDING job will be recovered.`);
-    }
-}
-
-/** Safely detaches scheduling from the request lifecycle after a file is committed. */
+/** Adds a file to the AI jobs. The record is the job. A failure here must not fail the upload it belongs to. */
 export function scheduleAiProcessing(fileId: string): void {
-    void enqueueAiProcessing(fileId).catch((error) => {
-        console.error(`[AiProcessing] Failed to schedule processing for file ${fileId}:`, error);
-    });
+    const job = aiConfig.geminiApiKey
+        ? { status: AiProcessingStatus.PENDING }
+        : { status: AiProcessingStatus.SKIPPED, error: AI_OFF_REASON };
+
+    prisma.fileAiProcessing.upsert({ where: { fileId }, create: { fileId, ...job }, update: {} })
+        .then(() => aiLane.wake())
+        .catch((error) => console.error(`[AiProcessing] Failed to schedule processing for file ${fileId}:`, error));
+}
+
+/** Saves what a file is about, so that search and chat can find it by meaning. */
+export async function embedFile(fileId: string, name: string, text?: string | null): Promise<void> {
+    const { values } = await globalAiService.embed({ text: `${name}\n\n${text ?? ""}`.trim().slice(0, MAX_EMBEDDING_CHARS) });
+    await saveEmbedding(fileId, values);
 }
 
 /**
- * Runs only in the worker. An updateMany claim makes duplicate messages harmless and permits
- * another worker to recover a job whose lease expired after a crash.
+ * Runs only in the worker. The updateMany claim keeps two servers on one database from doing the same job,
+ * and picks up a job whose server stopped halfway.
  */
 export async function processAiProcessingJob(fileId: string): Promise<void> {
-    if (!aiConfig.geminiApiKey) {
-        await prisma.fileAiProcessing.updateMany({
-            where: { fileId, status: AiProcessingStatus.PENDING },
-            data: {
-                status: AiProcessingStatus.SKIPPED,
-                error: "GEMINI_API_KEY is not configured",
-                completedAt: new Date(),
-            },
-        });
-        return;
-    }
-
     const now = new Date();
     const leaseExpiredAt = new Date(now.getTime() - PROCESSING_LEASE_MS);
     const claim = await prisma.fileAiProcessing.updateMany({
@@ -102,7 +86,7 @@ export async function processAiProcessingJob(fileId: string): Promise<void> {
     }
 
     try {
-        const extraction = await extractFileContent(file.id, file.mimeType, file.name);
+        const extraction = await extractFileContent(file.id, file.mimeType, file.name, file.size);
         if (!extraction.supported) {
             await prisma.fileAiProcessing.update({
                 where: { fileId },
@@ -155,56 +139,24 @@ export async function processAiProcessingJob(fileId: string): Promise<void> {
             },
         });
 
-        // Generate semantic embeddings and store in vector database (Qdrant)
-        // Wrapping this in try-catch so failures do not fail uploads or AI analysis
-        try {
-            console.log(`📡 [AiProcessing] Generating semantic embeddings for file: ${file.name} (${file.id})...`);
-            const textToEmbed = extraction.extraction.text || file.name;
-            const embeddingResponse = await globalAiService.embed({ text: textToEmbed });
-            
-            console.log(`📡 [AiProcessing] Upserting vector to Qdrant collection for file: ${file.id}...`);
-            await globalVectorStore.upsert(file.id, embeddingResponse.values, {
-                fileId: file.id,
-                fileName: file.name,
-                mimeType: file.mimeType || "unknown",
-                folderId: file.folderId,
-            });
-            console.log(`✅ [AiProcessing] Semantic embeddings processed successfully for file: ${file.id}.`);
-        } catch (embedError: any) {
-            console.error(`⚠️ [AiProcessing] Embedding generation or vector storage failed for file ${file.id}:`, embedError);
-            // Observe the error but do not throw or halt execution, preserving file and text analysis
-        }
     } catch (error: any) {
-        const message = error?.message || String(error);
-        const job = await prisma.fileAiProcessing.findUniqueOrThrow({
-            where: { fileId },
-            select: { attempts: true, maxAttempts: true },
-        });
+        // Nothing is wrong with the file, so don't use up its attempts. The worker waits and tries again.
+        if (error instanceof AiRateLimitError || error instanceof AiAuthError) {
+            await prisma.fileAiProcessing.updateMany({
+                where: { fileId },
+                data: { status: AiProcessingStatus.PENDING, error: error.message, attempts: { decrement: 1 } },
+            });
+            throw error;
+        }
 
-        await prisma.fileAiProcessing.update({
+        console.error(`[AiProcessing] Failed for file ${fileId}:`, error);
+        const job = await prisma.fileAiProcessing.findUnique({ where: { fileId } });
+        await prisma.fileAiProcessing.updateMany({
             where: { fileId },
             data: {
-                status: job.attempts >= job.maxAttempts ? AiProcessingStatus.FAILED : AiProcessingStatus.PENDING,
-                error: message,
+                status: job && job.attempts < job.maxAttempts ? AiProcessingStatus.PENDING : AiProcessingStatus.FAILED,
+                error: error?.message || String(error),
             },
         });
-        throw error;
     }
-}
-
-/** Restores work lost while RabbitMQ or a worker was unavailable. */
-export async function reschedulePendingAiProcessing(): Promise<number> {
-    const leaseExpiredAt = new Date(Date.now() - PROCESSING_LEASE_MS);
-    await prisma.fileAiProcessing.updateMany({
-        where: { status: AiProcessingStatus.PROCESSING, startedAt: { lt: leaseExpiredAt } },
-        data: { status: AiProcessingStatus.PENDING },
-    });
-
-    const jobs = await prisma.fileAiProcessing.findMany({
-        where: { status: AiProcessingStatus.PENDING, attempts: { lt: 3 } },
-        select: { fileId: true },
-    });
-
-    for (const job of jobs) await enqueueAiProcessing(job.fileId);
-    return jobs.length;
 }

@@ -22,7 +22,7 @@ Object.assign(process.env, { API_ID: "1", API_HASH: "test", STORAGE_PROVIDER: "l
 
 const B = new URL("../src/", import.meta.url).href;
 
-export const db: Record<string, any[]> = { file: [], folder: [], fileChunk: [], filePreview: [], fileAiProcessing: [], uploadSession: [], shareLink: [] };
+export const db: Record<string, any[]> = { file: [], folder: [], fileChunk: [], filePreview: [], fileAiProcessing: [], fileEmbedding: [], uploadSession: [], shareLink: [] };
 const rel = (m: string, r: any, inc: any) => {
   if (!r) return null; const o = { ...r };
   if (!inc) return o;
@@ -79,7 +79,7 @@ const model = (m: string) => ({
   update: async ({ where, data }: any) => ({ ...set(db[m].find(r => match(r, where)), data) }),
   updateMany: async ({ where, data }: any) => { const l = db[m].filter(r => match(r, where)); l.forEach(r => set(r, data)); return { count: l.length }; },
   upsert: async ({ where, create, update }: any) => { const r = db[m].find(x => match(x, where)); return r ? { ...set(r, update) } : model(m).create({ data: create }); },
-  delete: async ({ where }: any) => { const i = db[m].findIndex(r => match(r, where)); const [r] = db[m].splice(i, 1); if (m === "file") { for (const t of ["fileChunk", "filePreview", "fileAiProcessing"]) db[t] = db[t].filter(c => c.fileId !== r.id); } return r; },
+  delete: async ({ where }: any) => { const i = db[m].findIndex(r => match(r, where)); const [r] = db[m].splice(i, 1); if (m === "file") { for (const t of ["fileChunk", "filePreview", "fileAiProcessing", "fileEmbedding"]) db[t] = db[t].filter(c => c.fileId !== r.id); } return r; },
   deleteMany: async ({ where }: any) => { const n = db[m].length; db[m] = db[m].filter(r => !match(r, where)); return { count: n - db[m].length }; },
 });
 const fakePrisma: any = new Proxy({}, { get: (_, k: string) => {
@@ -118,8 +118,5 @@ export async function install() {
   client.invoke = async (r: any) => r.className?.includes("CreateChannel") ? { chats: [{ id: BigInt(++nextChan), accessHash: 7n, title: r.title }] } : {};
   client.isUserAuthorized = async () => true; client.getMe = async () => ({ id: 1n, firstName: "Demo", username: "demo_user", phone: "15550100" });
   client._sender = { isConnected: () => true };
-  const pq = await import(B + "modules/previews/preview.queue.ts"); (pq.globalPreviewQueueClient as any).publishJob = async () => true;
-  const aq = await import(B + "modules/ai-processing/ai-processing.queue.ts"); (aq.globalAiProcessingQueueClient as any).publish = async () => true;
-  const ai = await import(B + "modules/ai/index.ts"); (ai.globalVectorStore as any).delete = async () => {};
   return { client };
 }

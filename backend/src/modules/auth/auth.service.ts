@@ -1,6 +1,7 @@
 import { client, SESSION_FILE_PATH } from "../../lib/telegram/client";
 import fs from "fs";
 import { Api } from "telegram";
+import { aiLane, previewLane } from "../jobs/job-lane";
 
 interface AuthSessionState {
     phoneNumber?: string;
@@ -105,6 +106,8 @@ export const sendCode = async (phoneNumber: string) => {
         const sessionString = client.session.save() as unknown as string;
         fs.writeFileSync(SESSION_FILE_PATH, sessionString, "utf8");
         console.log("✅ Telegram connected successfully via Web UI!");
+        previewLane.wake();
+        aiLane.wake();
     }).catch((err) => {
         authSession.status = 'error';
         authSession.error = err.message || String(err);

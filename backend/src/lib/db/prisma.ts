@@ -5,11 +5,10 @@ import pg from "pg";
 
 const prismaClientSingleton = () => {
     const isDev = process.env.NODE_ENV !== "production";
-    const isWorker = process.argv.some(arg => arg.includes("worker"));
 
     const pool = new pg.Pool({
         connectionString: process.env.DATABASE_URL,
-        max: isDev ? (isWorker ? 2 : 3) : 10, // Limit connections in dev to prevent pool exhaustion (especially with watch restarts)
+        max: isDev ? 3 : 10, // Limit connections in dev to prevent pool exhaustion (especially with watch restarts)
         idleTimeoutMillis: 10000, // Close idle connections after 10 seconds to avoid silent drops by pooler/load balancer
         connectionTimeoutMillis: 30000, // Return an error after 30 seconds if connection fails to establish
         keepAlive: true, // Enable TCP keep-alive

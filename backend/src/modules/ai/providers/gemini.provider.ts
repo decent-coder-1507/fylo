@@ -1,5 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
-import { modelRegistry, getGeminiClient, ModelType } from "../ai.config";
+import { EMBEDDING_DIMENSIONS, modelRegistry, getGeminiClient, ModelType } from "../ai.config";
 import {
     AiProvider,
     GenerateTextOptions,
@@ -87,6 +87,7 @@ export class GeminiProvider implements AiProvider {
         const response = await client.models.embedContent({
             model,
             contents: options.text,
+            config: { outputDimensionality: EMBEDDING_DIMENSIONS },
         });
 
         if (!response.embeddings) {

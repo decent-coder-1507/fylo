@@ -4,7 +4,7 @@ import { pipeline } from "stream/promises";
 import prisma from "../../lib/db/prisma";
 import { findFiles } from "./files.repository";
 import { ListFilesQuery } from "./files.types";
-import { globalAiService, globalVectorStore } from "../ai";
+import { aiConfig, findSimilarFiles, globalAiService, VectorMatch } from "../ai";
 import { client } from "../../lib/telegram/client";
 import { findOwnMessages, readStoredFile, storedParts, StoredFile, telegramPeer, withStorage } from "../../lib/telegram/stored-file";
 
@@ -122,14 +122,6 @@ export const deleteFileService = async (fileId: string) => {
     const fileRecord = await getStoredFile(fileId);
     await deleteUnsharedMessages(fileRecord);
 
-    // Clean up vector embedding in Qdrant to ensure vector database consistency
-    try {
-        await globalVectorStore.delete(fileId);
-        console.log(`Successfully deleted vector embedding for file: ${fileId}`);
-    } catch (err) {
-        console.warn(`⚠️ Failed to delete vector embedding from Qdrant:`, err);
-    }
-
     await prisma.file.delete({
         where: { id: fileId }
     });
@@ -152,13 +144,15 @@ export interface SearchFilesResponse {
 }
 
 export const searchFilesService = async (params: SearchFilesQuery): Promise<SearchFilesResponse> => {
-    const { query, mode = "semantic", folderId, limit = 10, minScore = 0.2 } = params;
+    const { query, folderId, limit = 10, minScore = 0.2 } = params;
+    // Without AI there is nothing to compare meanings with, so match names and tags instead
+    const mode = aiConfig.geminiApiKey ? params.mode ?? "semantic" : "keyword";
 
     if (!query || query.trim() === "") {
         return { files: [], mode: mode as any, count: 0 };
     }
 
-    let semanticResults: Array<{ id: string; score: number; payload: any }> = [];
+    let semanticResults: VectorMatch[] = [];
 
     // 1. Vector Search (Semantic)
     if (mode === "semantic" || mode === "hybrid") {
@@ -167,20 +161,7 @@ export const searchFilesService = async (params: SearchFilesQuery): Promise<Sear
             const embeddingResponse = await globalAiService.embed({ text: query });
             const queryVector = embeddingResponse.values;
 
-            console.log(`🔍 [SearchService] Searching vector DB...`);
-            const filter = folderId ? {
-                must: [
-                    {
-                        key: "folderId",
-                        match: { value: folderId }
-                    }
-                ]
-            } : undefined;
-
-            semanticResults = await globalVectorStore.search(queryVector, {
-                limit: limit * 2,
-                filter
-            });
+            semanticResults = await findSimilarFiles(queryVector, { limit: limit * 2, folderId });
         } catch (err) {
             console.error("⚠️ [SearchService] Vector search failed:", err);
             if (mode === "semantic") {
@@ -205,7 +186,7 @@ export const searchFilesService = async (params: SearchFilesQuery): Promise<Sear
     let finalFilesWithScores: Array<{ file: any; score: number }> = [];
 
     if (mode === "semantic") {
-        const fileIds = semanticResults.map(r => r.id);
+        const fileIds = semanticResults.map(r => r.fileId);
         const files = await prisma.file.findMany({
             where: { id: { in: fileIds } },
             include: { folder: true, aiProcessing: true }
@@ -213,7 +194,7 @@ export const searchFilesService = async (params: SearchFilesQuery): Promise<Sear
 
         const queryTerms = query.toLowerCase().split(/\s+/).filter(Boolean);
         finalFilesWithScores = files.map(file => {
-            const vectorResult = semanticResults.find(r => r.id === file.id);
+            const vectorResult = semanticResults.find(r => r.fileId === file.id);
             let score = vectorResult?.score ?? 0;
 
             if (file.name.toLowerCase() === query.toLowerCase()) {
@@ -256,14 +237,14 @@ export const searchFilesService = async (params: SearchFilesQuery): Promise<Sear
             fileMap.set(file.id, { file, score: keywordScore * 0.5 });
         });
 
-        const semanticIds = semanticResults.map(r => r.id);
+        const semanticIds = semanticResults.map(r => r.fileId);
         const semanticFiles = await prisma.file.findMany({
             where: { id: { in: semanticIds } },
             include: { folder: true, aiProcessing: true }
         });
 
         semanticFiles.forEach(file => {
-            const vectorResult = semanticResults.find(r => r.id === file.id);
+            const vectorResult = semanticResults.find(r => r.fileId === file.id);
             const vectorScore = vectorResult?.score ?? 0;
             
             const existing = fileMap.get(file.id);

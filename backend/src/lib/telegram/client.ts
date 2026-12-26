@@ -471,9 +471,12 @@ export const client = new Proxy({}, {
         // Intercept connect method
         if (prop === 'connect') {
             return async (...args: any[]) => {
-                const result = await connectWithFallback();
-                startConnectionMonitor();
-                return result;
+                try {
+                    return await connectWithFallback();
+                } finally {
+                    // Also after a failure, so a server that starts without a network connects later
+                    startConnectionMonitor();
+                }
             };
         }
 

@@ -1,6 +1,5 @@
-import { createPreview, getPreviewByFileId, findPendingPreviews } from "./previews.repository";
-import { globalPreviewQueueClient } from "./preview.queue";
-import { globalPreviewManager } from "./preview.manager";
+import { createPreview, getPreviewByFileId } from "./previews.repository";
+import { previewLane } from "../jobs/job-lane";
 import { PreviewStatus } from "@prisma/client";
 import prisma from "../../lib/db/prisma";
 import fs from "fs";
@@ -32,70 +31,15 @@ export const createPreviewJob = async (fileId: string) => {
         });
     }
 
-    // 1. Create the database record representing the preview job
+    // The record is the job. The worker takes it from the database.
     const preview = await createPreview({
         fileId,
         status: PreviewStatus.PENDING,
     });
 
-    // 2. Schedule the job by publishing it to RabbitMQ queue
-    const queued = await globalPreviewQueueClient.publishJob(fileId);
-    if (!queued) {
-        console.warn(`[PreviewService] Job creation succeeded but failed to queue to RabbitMQ for file: ${fileId}`);
-    }
+    previewLane.wake();
 
     return preview;
-};
-
-/**
- * Manually executes a preview job by invoking the orchestrator.
- * 
- * @param fileId - Database ID of the File
- */
-export const executePreviewJob = async (fileId: string) => {
-    console.log(`[PreviewService] Manually triggering execution for file ID: ${fileId}`);
-    return globalPreviewManager.processFilePreview(fileId);
-};
-
-/**
- * Queries and reschedules all pending or previously failed jobs under maximum retry threshold.
- * Helpful for recovering queue messages on worker startup or system boot.
- */
-export const rescheduleAllPendingJobs = async () => {
-    const pendingJobs = await findPendingPreviews(100);
-    console.log(`[PreviewService] Rescheduling ${pendingJobs.length} pending/failed jobs.`);
-    
-    let count = 0;
-    for (const job of pendingJobs) {
-        if (job.attempts < job.maxAttempts) {
-            const queued = await globalPreviewQueueClient.publishJob(job.fileId);
-            if (queued) count++;
-        }
-    }
-    console.log(`[PreviewService] Successfully rescheduled ${count} jobs.`);
-    return count;
-};
-
-/**
- * Retrieves the status and run metrics of a preview job.
- * 
- * @param fileId - Database ID of the File
- */
-export const getPreviewJobStatus = async (fileId: string) => {
-    const preview = await getPreviewByFileId(fileId);
-    if (!preview) return null;
-
-    return {
-        id: preview.id,
-        fileId: preview.fileId,
-        status: preview.status,
-        attempts: preview.attempts,
-        maxAttempts: preview.maxAttempts,
-        error: preview.error,
-        lastAttemptAt: preview.lastAttemptAt,
-        startedAt: preview.startedAt,
-        completedAt: preview.completedAt,
-    };
 };
 
 /**

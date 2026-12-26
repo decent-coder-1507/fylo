@@ -29,7 +29,6 @@ export class TextContentExtractor implements ContentExtractor {
             metadata: {
                 extractor: this.name,
                 encoding: "utf-8",
-                originalBytes: context.buffer.length,
             },
         };
     }

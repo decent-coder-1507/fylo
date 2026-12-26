@@ -60,6 +60,7 @@ model File {
   shareLinks ShareLink[]
   preview    FilePreview?
   aiProcessing FileAiProcessing?
+  embedding FileEmbedding?
   uploadSession UploadSession?
 
   @@index([name])
@@ -157,6 +158,18 @@ model FileAiProcessing {
   updatedAt DateTime @updatedAt
 
   @@index([status])
+}
+
+/// What a file is about, as numbers, for semantic search. Plain Postgres, so no extension is needed.
+model FileEmbedding {
+  fileId String @id
+  file   File   @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  // Vectors from different models or of different lengths can't be compared
+  model  String
+  vector Float[] @db.Real
+
+  createdAt DateTime @default(now())
 }
 
 enum AiProcessingStatus {

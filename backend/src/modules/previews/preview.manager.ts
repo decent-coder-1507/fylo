@@ -9,10 +9,12 @@ import { globalProcessorRegistry, ProcessorRegistry } from "./processors/registr
 import {
     createPreview,
     markSuccess,
-    markFailed,
-    incrementRetries
+    markFailed
 } from "./previews.repository";
 import { globalStorageProvider } from "../storage/storage.factory";
+
+/** A preview that has been in progress this long was cut off, for example by a restart. */
+export const STALL_TIMEOUT_MS = 15 * 60 * 1000;
 
 /**
  * Orchestrator responsible for managing the file preview generation lifecycle.
@@ -24,7 +26,7 @@ export class PreviewManager {
     
     // Production limits
     private readonly maxFileSize: number = 500 * 1024 * 1024; // 500 MB limit
-    private readonly stallTimeoutMs: number = 15 * 60 * 1000; // 15 minutes stall timeout
+    private readonly stallTimeoutMs: number = STALL_TIMEOUT_MS;
 
     constructor(registry: ProcessorRegistry = globalProcessorRegistry) {
         this.registry = registry;
@@ -132,6 +134,9 @@ export class PreviewManager {
             data: {
                 status: PreviewStatus.PROCESSING,
                 startedAt: new Date(),
+                lastAttemptAt: new Date(),
+                // Counted here and not on failure, so a file that crashes the server is not retried forever
+                attempts: { increment: 1 },
                 error: null
             }
         });
@@ -233,17 +238,16 @@ export class PreviewManager {
             console.error(`[PreviewManager] Processing error for file ${fileName}:`, error);
 
             const errorMessage = error?.message || String(error);
-            const updated = await incrementRetries(fileId, errorMessage);
 
             // Check if attempts hit limit to transition to FAILED permanently
-            if (updated.attempts >= updated.maxAttempts) {
+            if (previewRecord.attempts + 1 >= previewRecord.maxAttempts) {
                 await markFailed(fileId, `Failed after max attempts. Last error: ${errorMessage}`);
                 console.log(`[PreviewManager] File ${fileId} marked as FAILED permanently.`);
             } else {
                 // Return status to PENDING so the background worker can try again
                 await prisma.filePreview.update({
                     where: { fileId },
-                    data: { status: PreviewStatus.PENDING }
+                    data: { status: PreviewStatus.PENDING, error: errorMessage }
                 });
             }
         } finally {

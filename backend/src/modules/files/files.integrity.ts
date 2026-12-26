@@ -155,6 +155,7 @@ async function pointAt(file: LoadedFile, stored: Awaited<ReturnType<typeof store
         prisma.uploadSession.updateMany({ where: { fileId: file.id }, data: plan ? { plan } : {} }),
         prisma.filePreview.deleteMany({ where: { fileId: file.id } }),
         prisma.fileAiProcessing.deleteMany({ where: { fileId: file.id } }),
+        prisma.fileEmbedding.deleteMany({ where: { fileId: file.id } }),
     ]);
     await createPreviewJob(file.id).catch((error) => console.error("⚠️ Failed to schedule a preview after repair:", error));
     scheduleAiProcessing(file.id);
