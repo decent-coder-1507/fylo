@@ -34,7 +34,7 @@ export default function AccessGate({ children }: { children: React.ReactNode }) 
       } else if (isAxiosError(err) && err.response) {
         setError(`The server answered with an error (${err.response.status}). Check its logs and try again.`);
       } else {
-        setError(`Can't reach the Fylo server at ${api.defaults.baseURL}. Is it running?`);
+        setError(`Can't reach the Fylo server at ${new URL(api.defaults.baseURL ?? "/", window.location.href)}. Is it running?`);
       }
     } finally {
       setIsChecking(false);

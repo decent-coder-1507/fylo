@@ -23,6 +23,8 @@ const allowedOrigins = [
 ];
 
 const app = express();
+// Behind a reverse proxy on this machine or a private network, use the address the visitor sees
+app.set("trust proxy", ["loopback", "linklocal", "uniquelocal"]);
 app.use(cors({
     origin: (origin, callback) => {
         if (!origin) return callback(null, true);
@@ -35,6 +37,8 @@ app.use(cors({
     },
     credentials: true,
 })); // Allow requests from frontend with credentials
+// For Docker and hosting services to see that the server is up
+app.get("/api/health", (_req, res) => { res.json({ ok: true }); });
 // Before the general parser, because it accepts much larger requests
 app.use("/api/index", requireAccess, vaultIndexRoutes);
 app.use(express.json());

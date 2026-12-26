@@ -1,0 +1,32 @@
+services:
+  fylo:
+    build: .
+    ports:
+      # Only this computer can open it. To reach it from elsewhere, put a reverse proxy with HTTPS in front.
+      - "127.0.0.1:5000:5000"
+    env_file: backend/.env
+    environment:
+      DATABASE_URL: postgresql://fylo:fylo@db:5432/fylo
+      DIRECT_DATABASE_URL: ""
+      PORT: "5000"
+    volumes:
+      - fylo:/data
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+
+  db:
+    image: postgres:17-alpine
+    # No ports are published, so only Fylo can reach the database
+    environment: { POSTGRES_USER: fylo, POSTGRES_PASSWORD: fylo, POSTGRES_DB: fylo }
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fylo"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  fylo:
+  database:

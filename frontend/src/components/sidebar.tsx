@@ -6,7 +6,6 @@ import { usePathname } from "next/navigation";
 import {
   Folder,
   Layers,
-  HardDrive,
   Menu,
   X,
   Server,
@@ -144,31 +143,10 @@ export default function Sidebar({ children }: SidebarProps) {
             </div>
           )}
 
-          <div className="p-3.5 rounded-lg border border-zinc-200 dark:border-zinc-900 bg-zinc-100/50 dark:bg-zinc-900/20 backdrop-blur-sm space-y-2">
-            <div className="flex items-center justify-between text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
-              <span className="flex items-center gap-1.5">
-                <HardDrive className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500" />
-                Storage Efficiency
-              </span>
-              <span className="text-emerald-600 dark:text-emerald-400 px-1 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20 text-[9px] font-mono">
-                Unlimited
-              </span>
-            </div>
-            <p className="text-[10px] text-zinc-500 dark:text-zinc-500 leading-normal">
-              Utilizes secure decentralized storage. Upload sizes up to 2GB per file.
-            </p>
-          </div>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-normal px-1">
+            Stored in your Telegram account. Up to 2 GB per file.
+          </p>
 
-          <div className="flex items-center justify-between text-[10px] text-zinc-400 dark:text-zinc-500 px-1 font-mono">
-            <span className="flex items-center gap-1.5">
-              <span className="relative flex h-1.5 w-1.5">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500"></span>
-              </span>
-              System Online
-            </span>
-            <span className="text-zinc-400 dark:text-zinc-500">v1.2.0</span>
-          </div>
         </div>
       </aside>
 
@@ -256,20 +234,9 @@ export default function Sidebar({ children }: SidebarProps) {
               </div>
             )}
 
-            <div className="p-4 rounded-lg border border-zinc-200 dark:border-zinc-900 bg-zinc-100/50 dark:bg-zinc-900/20 space-y-2">
-              <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
-                <span className="flex items-center gap-1.5">
-                  <HardDrive className="w-4 h-4 text-zinc-400 dark:text-zinc-500" />
-                  Storage Efficiency
-                </span>
-                <span className="text-emerald-600 dark:text-emerald-400 px-1 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20 text-[9px] font-mono">
-                  Unlimited
-                </span>
-              </div>
-              <p className="text-xs text-zinc-500 dark:text-zinc-500 leading-normal">
-                Utilizes secure decentralized storage. Upload sizes up to 2GB per file.
-              </p>
-            </div>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-normal px-1">
+              Stored in your Telegram account. Up to 2 GB per file.
+            </p>
           </div>
         )}
 
@@ -290,10 +257,10 @@ export default function Sidebar({ children }: SidebarProps) {
               <div className="max-w-md mx-auto py-12 space-y-6">
                 <div className="text-center space-y-2">
                   <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight bg-gradient-to-r from-zinc-900 to-zinc-600 dark:from-zinc-50 dark:to-zinc-400 bg-clip-text text-transparent">
-                    Access Restricted
+                    One last step
                   </h1>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Please connect your Telegram account to unlock your storage console.
+                    Fylo keeps your files in your Telegram account, so connect it to start.
                   </p>
                 </div>
                 <TelegramConnect />

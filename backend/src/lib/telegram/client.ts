@@ -148,6 +148,9 @@ function normalizeSecret(secret?: string): string | undefined {
 
 // Initialize standard client instance (defaults to direct connection)
 function initClientInstance(proxy: ProxyConfig | null = null, retries = 5) {
+    if (!env.apiId || !env.apiHash) {
+        throw new Error("API_ID and API_HASH are not set. Get them from https://my.telegram.org, add them to backend/.env and restart.");
+    }
     if (activeClient) {
         try {
             activeClient.disconnect();

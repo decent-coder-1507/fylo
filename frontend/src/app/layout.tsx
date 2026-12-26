@@ -14,8 +14,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Fylo — Self-Sovereign Decentralized Cloud Storage",
-  description: "A fast, secure, and beautiful cloud storage dashboard powered by decentralized storage protocols.",
+  title: "Fylo: a vault for your builds and project files",
+  description: "A self-hosted vault that keeps builds and project files in your own Telegram account.",
   icons: {
     icon: "/fylo-stack-design-logo-removebg-preview.png",
   },

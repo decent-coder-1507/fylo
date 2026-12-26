@@ -1,6 +1,6 @@
 # Fylo: review and plan
 
-Written 25 December 2026, after reading the backend, CLI and web app and running them against a fake Telegram and a fake database.
+Written 25 December 2026, after reading the backend, CLI and web app and running them against a fake Telegram and a fake database. Updated 26 December 2026, after a test on a real Telegram account and the first part of phase 2.
 
 ## What Fylo is
 
@@ -9,9 +9,9 @@ Fylo stores files as messages in your own Telegram account. Each folder is a pri
 The project currently describes itself in two ways:
 
 - The README says "AI-native Developer Artifact & Knowledge Vault".
-- The landing page says "Self-Sovereign Decentralized Cloud Storage".
+- The landing page said "Self-Sovereign Decentralized Cloud Storage".
 
-These are different products for different people. Choosing one is the most important decision in this plan.
+These are different products for different people. This plan follows the first one, and since 26 December the landing page and README do too.
 
 ## Is the idea worth building?
 
@@ -31,7 +31,7 @@ So Telegram should become one storage option among several, not the foundation.
 
 - Uploads are split into clear steps (plan, strategy, retry), with resumable sessions and proper handling of Telegram's rate limits.
 - Preview types and storage providers are easy to extend.
-- Background AI jobs survive a crashed worker.
+- Background jobs are rows in the database, so they survive a crash.
 - The CLI works in CI, prints JSON, and picks up Git metadata by itself.
 
 ## Where the code did not match the idea
@@ -70,10 +70,26 @@ New in the CLI: `fylo folders`, `download`, `restore`, `doctor` (with `--deep` a
 
 `npm test` in `backend` and in `cli` covers the storage, access and sync fixes. A full run against a real Postgres database, with only Telegram faked, also passed: sync 218 files, wipe the database, import the index, restore, and compare every byte.
 
+### Fixed on 26 December 2026
+
+| Problem | Effect |
+|---|---|
+| Fylo needed RabbitMQ and Qdrant next to Postgres | When Qdrant stopped answering, search by meaning silently became search by name. Jobs and search vectors are now in Postgres |
+| Three processes used one Telegram sign-in | More memory, and more connections for Telegram to object to. There is one process now |
+| A preview that failed once was never tried again | It stayed "queued" forever. It is now tried three times |
+| A Gemini rate limit marked files as failed for good | Uploading many files at once lost their summaries. Fylo now waits and continues |
+| Files stored while AI was off were never processed | Adding a key now catches up |
+| A server started without a network never connected to Telegram | It now keeps trying |
+| The landing page made claims that were not true | It now says what Fylo does, where files are and what the limits are |
+
+### Tested on a real Telegram account
+
+On 26 December 2026, in a private test folder that was deleted afterwards: six files, including an image, an empty file and an 11 MB file in two parts. Upload, a second sync that uploads nothing, restore, and a full checksum comparison all worked. Deleting one of two identical images kept the message they share, and replacing or deleting a file removed only its own messages.
+
 ### Still open
 
 **Can lose data or fail**
-- None of this has run against a real Telegram account yet. Try it on a small folder first.
+- Large amounts of data have not been tried on a real account. Start with a small folder.
 - Existing vaults still hold damage from the old bugs until `fylo doctor --deep --fix` is run. Images that Telegram re-encoded can only be replaced from the originals.
 - The index backup is manual. It should be saved to storage automatically, and encrypted.
 - Files are limited to about 2 GB by the database column. Changing it needs a database migration.
@@ -82,9 +98,8 @@ New in the CLI: `fylo folders`, `download`, `restore`, `doctor` (with `--deep` a
 **Misleading or missing in the web app**
 - There is no page for chat across files, and none for search on its own.
 - Files cannot be deleted, renamed or moved.
-- The Parse, Summarize, Tagging and Index steps are a timer. "System Online" is fixed text.
+- The Parse, Summarize, Tagging and Index steps are a timer.
 - Share links cannot be listed or revoked.
-- The landing page claims "decentralized", "zero compression" and direct browser-to-Telegram transfer. None are true. It does not say that file text is sent to Google Gemini.
 
 **Project upkeep**
 - `npm audit` lists 11 known vulnerabilities in the backend, none critical, down from 35 with 3 critical. The rest have no safe update yet: they are inside the Telegram library, the Prisma command-line tool and two small tools. The web app and the CLI have none.
@@ -99,7 +114,7 @@ The obvious plan was to finish the visible features first: the search page, the 
 
 1. **Trust comes before features.** Nobody forgives a storage product that loses a file.
 2. **Restore matters more than chat.** People choose a vault for the day they need something back.
-3. **Setup is the real barrier.** Fylo needs Postgres, RabbitMQ, Qdrant, Telegram keys, a Gemini key and three processes. Most people would give up there and never see the design.
+3. **Setup is the real barrier.** Fylo needed Postgres, RabbitMQ, Qdrant, Telegram keys, a Gemini key and three processes. Most people would give up there and never see the design.
 4. **Host it yourself first.** A public hosted version would hold strangers' Telegram logins, which is a serious liability.
 
 ### Phase 1: safe to trust
@@ -110,19 +125,25 @@ Done:
 - Index export and import, a first database migration, CI and dependency updates.
 
 Left:
-- Run it against a real Telegram account, then with 10 GB.
+- Run it with 10 GB on a real Telegram account.
 - Save an encrypted copy of the index to storage automatically.
 - Allow files over 2 GB, and separate stored content from file entries in the database. Both change the database.
 
-**Done when:** a 10 GB folder can be synced, the database deleted, and everything restored byte for byte. This works today with 35 MB, a fake Telegram and a manual index export.
+**Done when:** a 10 GB folder can be synced, the database deleted, and everything restored byte for byte. This works today with 35 MB, a fake Telegram and a manual index export. Without deleting the database, it also works on real Telegram with 12 MB.
 
 ### Phase 2: easy to run
 
-- One `docker compose up`, with Postgres as the only other service. Move jobs and search vectors into Postgres and drop RabbitMQ and Qdrant.
-- Make AI optional and off until a key is added. Extract text at upload, not from a Telegram download.
+Done:
+- One server process and Postgres. RabbitMQ and Qdrant are gone, and the server also serves the web app.
+- AI is off until a key is added.
+- `npm run setup` and `npm start`, or `docker compose up`. The database is prepared when the server starts.
+- An accurate landing page and README.
+
+Left:
+- Extract text at upload, not from a Telegram download.
 - Add local disk and S3-compatible storage for files next to Telegram.
-- Add a setup screen: access token, storage, Telegram login, optional AI.
-- Rewrite the landing page and README to be accurate. Add a license.
+- Add a setup screen for the storage and AI settings. Telegram sign-in is already in the web app.
+- Choose a license.
 
 **Done when:** a developer who has never seen Fylo gets from clone to first upload without help.
 

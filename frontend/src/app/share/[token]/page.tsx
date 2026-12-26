@@ -314,7 +314,7 @@ export default function ShareLandingPage({ params }: SharePageProps) {
           {/* Footer security badge */}
           <div className="p-4 bg-zinc-50/40 dark:bg-zinc-950/20 border-t border-zinc-150 dark:border-zinc-800/40 text-center">
             <span className="text-[9px] text-zinc-500 dark:text-zinc-400 leading-relaxed max-w-[280px] inline-block">
-              Downloads are processed securely from self-sovereign cloud nodes. Authentication bypassed for public shared access.
+              Someone shared this file with you. Only open files from people you trust.
             </span>
           </div>
 
@@ -323,7 +323,7 @@ export default function ShareLandingPage({ params }: SharePageProps) {
 
       {/* Page footer */}
       <footer className="w-full text-center py-6 text-[10px] text-zinc-400 dark:text-zinc-500 z-10">
-        © 2026 Fylo Inc. Storage Sovereignty for all.
+        Shared with Fylo
       </footer>
     </div>
   );

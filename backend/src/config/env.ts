@@ -4,6 +4,9 @@ dotenv.config();
 
 export const env = {
     port: process.env.PORT || 5000,
+    // "npm start" passes this. During development the web app runs on its own.
+    serveWeb: process.argv.includes("--web"),
+    clientUrl: process.env.CLIENT_URL?.trim().replace(/\/+$/, "") || "",
     accessToken: process.env.FYLO_ACCESS_TOKEN?.trim() || "",
     apiId: Number(process.env.API_ID),
     apiHash: process.env.API_HASH!,

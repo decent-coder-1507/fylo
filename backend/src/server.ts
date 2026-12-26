@@ -3,10 +3,11 @@ import { env } from "./config/env"
 import { initTelegram } from "./lib/telegram/auth"
 import prisma from "./lib/db/prisma"
 import { startWorker } from "./modules/jobs/worker"
+import { isWebAppBuilt, serveWebApp } from "./web"
 
 
 const start = async () => {
-    console.log("🔄 Waking up serverless database...");
+    console.log("🔄 Connecting to the database...");
     try {
         await prisma.$connect();
         console.log("✅ Database connected successfully!");
@@ -19,8 +20,13 @@ const start = async () => {
         console.error("⚠️ Telegram initialization failed on startup (will auto-retry):", err);
     }).then(startWorker);
 
-    app.listen(env.port, async () => {
-        console.log(`🚀 Server running on port ${env.port}`);
+    if (env.serveWeb) {
+        if (isWebAppBuilt()) await serveWebApp(app);
+        else console.log("ℹ️ The web app is not built, so only the API is served. To build it, run: npm run setup");
+    }
+
+    app.listen(env.port, () => {
+        console.log(`🚀 Fylo is running at http://localhost:${env.port}`);
     })
 }
 

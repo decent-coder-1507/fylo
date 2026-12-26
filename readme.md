@@ -1,53 +1,89 @@
-Fylo — An AI-native Developer Artifact & Knowledge Vault
+# Fylo
 
-**Tagline:**
-Store, organize, preview, search and intelligently retrieve development artifacts using AI workflows.
+A self-hosted vault for builds and project files. Fylo keeps the files in your own Telegram account, and gives you a command line, a web app, and restores that are checked byte for byte.
 
-**Project Fits into:**
-- Developer Tools
-- Productivity
+- **Upload** a folder with one command, from your machine or CI. Only new and changed files are sent.
+- **Find** files by folder, name, project or version. Preview images, PDFs, code and Markdown.
+- **Restore** one file or everything, with every checksum verified.
+- **Optional AI** (Google Gemini): summaries, search by meaning, and questions about a document.
+
+It runs as one server with one PostgreSQL database.
+
+## Before you rely on it
+
+- Telegram makes no promise to keep your files, and can restrict accounts that upload too fast. Keep another copy of anything you can't afford to lose.
+- Files are not end-to-end encrypted. Encrypt secrets before you store them.
+- The database is the only record of which Telegram message holds which file. [Back up the index](#7-backing-up-the-index).
+- Files can be up to 2 GB.
+
+Fylo uses the Telegram API. It is not made or endorsed by Telegram.
 
 ---
 
-## Architecture Overview
+## Getting Started
 
-Fylo consists of two main parts:
-1. **Backend Server**: Express/Node application that handles upload plans, strategy decisions (duplicate reuse, chunked, compression), metadata indexing (with Prisma & PostgreSQL), and Telegram media channel coordination.
-2. **CLI client (`fylo`)**: Node-based command-line interface that allows developers to upload, query, sync, and catalog project builds from local directories or CI/CD pipelines.
+You need an API ID and hash for your Telegram account: sign in at [my.telegram.org](https://my.telegram.org) and open "API development tools".
+
+### With Docker
+
+```bash
+cp backend/.env.example backend/.env
+```
+Set `FYLO_ACCESS_TOKEN` (16 or more random characters), `API_ID` and `API_HASH` in `backend/.env`, then:
+```bash
+docker compose up -d --build
+```
+
+### Without Docker
+
+You need Node.js 22 or newer and an empty PostgreSQL database.
+```bash
+npm run setup
+```
+This installs and builds everything, and creates `backend/.env` with a new access token. Add `API_ID`, `API_HASH` and `DATABASE_URL` there, then:
+```bash
+npm start
+```
+
+### First use
+
+Open http://localhost:5000, enter your access token, and follow "Connect Telegram Account" to sign in. Then create a folder and upload a file.
+
+To open Fylo from other devices, put a reverse proxy with HTTPS in front of it. Whoever has the access token can read and delete every file.
+
+### Turning on AI
+
+Set `GEMINI_API_KEY` in `backend/.env` and restart. Files you already stored are processed in the background. From then on, the text of your documents and your questions are sent to Google.
+
+### Upgrading
+
+Back up the index first, then get the new version and run the same command as for installing. The database is updated when the server starts.
+
+If your database was made with `prisma db push`, before migrations existed, run this once in `backend` first:
+```bash
+npx prisma migrate resolve --applied 0_init
+```
+RabbitMQ and Qdrant are no longer used. Search vectors are made again from the stored text, which uses your Gemini quota once.
+
+Only run one Fylo server per Telegram sign-in. Two at the same time can sign each other out.
+
+### Development
+
+```bash
+cd backend && npm run dev     # API on port 5000
+cd frontend && npm run dev    # Web app on port 3000
+```
+`npm test` in `backend` and `cli` runs the tests. They need no database, network or Telegram account.
 
 ---
 
 ## Installing the CLI
 
-To compile and link the CLI client:
 ```bash
 cd cli
 npm install
 npm run build
 npm link
-```
-
----
-
-## Securing the Server
-
-Every API request must carry an access token, except opening a share link. Set it in `backend/.env`:
-```bash
-FYLO_ACCESS_TOKEN=<at least 16 random characters>
-```
-Use the same value to unlock the web app and for `fylo login`. If it is not set, the server prints a temporary token each time it starts.
-
----
-
-## Setting Up the Database
-
-For a new, empty database, run this in `backend`:
-```bash
-npx prisma migrate deploy
-```
-If your database was created earlier with `prisma db push`, tell Prisma that the first migration is already in place:
-```bash
-npx prisma migrate resolve --applied 0_init
 ```
 
 ---

@@ -315,7 +315,7 @@ export default function TelegramConnect() {
           Connect Telegram Account
         </h3>
         <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-normal">
-          Fylo uploads files by hosting them as message assets on your Telegram account. Enter your phone number (including country code) to connect.
+          Enter your phone number with its country code. Telegram will send you a sign-in code.
         </p>
       </div>
 

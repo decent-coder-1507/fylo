@@ -1,0 +1,10 @@
+{
+  "name": "fylo",
+  "private": true,
+  "description": "Runs the Fylo server and web app. See readme.md.",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "start": "npm start --prefix backend"
+  }
+}

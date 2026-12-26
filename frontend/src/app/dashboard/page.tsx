@@ -132,7 +132,7 @@ export default function Dashboard() {
                   {formatBytes(totalSize)}
                 </span>
                 <span className="text-[10px] text-zinc-550 dark:text-zinc-500 font-medium block mt-0.5">
-                  Unlimited network quota
+                  In your Telegram account
                 </span>
               </div>
             </div>

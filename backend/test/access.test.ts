@@ -51,3 +51,9 @@ test("a share link opens without a token", async () => {
     db.shareLink.push({ id: "link", token: "share-token", fileId: "shared", useCount: 0, maxUses: null, expiresAt: null });
     assert.equal((await call("GET", "/share/share-token")).status, 200);
 });
+
+test("the health check needs no token and says nothing else", async () => {
+    const response = await call("GET", "/health");
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true });
+});

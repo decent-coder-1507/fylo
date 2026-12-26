@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { env } from "../../config/env";
 import { createShareLinkService, downloadSharedFileService, getShareLinkInfoService } from "./share.service";
 
 export const createShareLinkController = async (req: Request, res: Response) => {
@@ -15,9 +16,10 @@ export const createShareLinkController = async (req: Request, res: Response) => 
             maxUses: maxUses ? Number(maxUses) : undefined
         });
 
-        const clientUrl = process.env.CLIENT_URL || "http://localhost:3000";
+        const serverUrl = `${req.protocol}://${req.get("host")}`;
+        const clientUrl = env.clientUrl || (env.serveWeb ? serverUrl : "http://localhost:3000");
         const shareUrl = `${clientUrl}/share/${shareLink.token}`;
-        const downloadUrl = `${req.protocol}://${req.get("host")}/api/share/${shareLink.token}/download`;
+        const downloadUrl = `${serverUrl}/api/share/${shareLink.token}/download`;
 
         res.json({
             ...shareLink,

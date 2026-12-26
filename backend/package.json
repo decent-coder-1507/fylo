@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "start": "prisma migrate deploy && tsx src/server.ts",
+    "start": "prisma migrate deploy && tsx src/server.ts --web",
     "dev": "tsx watch src/server.ts",
     "telegram:login": "tsx src/lib/telegram/login.ts",
     "test": "tsx --test \"test/**/*.test.ts\""
@@ -31,7 +31,8 @@
     "pg": "^8.21.0",
     "prisma": "^7.8.0",
     "sharp": "^0.35.6",
-    "telegram": "^2.26.22"
+    "telegram": "^2.26.22",
+    "tsx": "^4.23.16"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.4",
@@ -44,7 +45,6 @@
     "nodemon": "^3.1.14",
     "pglite-prisma-adapter": "^0.7.2",
     "ts-node": "^10.9.2",
-    "tsx": "^4.22.3",
     "typescript": "^6.0.3"
   }
 }

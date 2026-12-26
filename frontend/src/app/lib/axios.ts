@@ -2,7 +2,9 @@ import axios from "axios";
 import { getAccessToken, setAccessToken } from "@/lib/access-token";
 
 export const api = axios.create({
-    baseURL: process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api",
+    // A built web app is normally served by the Fylo server itself, so the API is at the same address
+    baseURL: process.env.NEXT_PUBLIC_API_URL
+        || (process.env.NODE_ENV === "production" ? "/api" : "http://localhost:5000/api"),
     withCredentials: true,
 })
 
