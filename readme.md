@@ -188,3 +188,6 @@ Store your server address and access token as repository secrets, then add this 
     FYLO_API_URL: ${{ secrets.FYLO_API_URL }}
     FYLO_API_KEY: ${{ secrets.FYLO_API_KEY }}
 ```
+## License
+
+[MIT](LICENSE)

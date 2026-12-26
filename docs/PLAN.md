@@ -127,7 +127,6 @@ On 26 December 2026, in a private test folder that was deleted afterwards: six f
 
 **Project upkeep**
 - `npm audit` lists 11 known vulnerabilities in the backend, none critical, down from 35 with 3 critical. The rest have no safe update yet: they are inside the Telegram library, the Prisma command-line tool and two small tools. The web app and the CLI have none.
-- There is no license file.
 - CI is written but has not run yet, because nothing has been pushed.
 
 ## The plan
@@ -168,7 +167,6 @@ Left:
 - Extract text at upload, not from a Telegram download.
 - Add local disk and S3-compatible storage for files next to Telegram.
 - Add a setup screen for the storage and AI settings. Telegram sign-in is already in the web app.
-- Choose a license.
 
 **Done when:** a developer who has never seen Fylo gets from clone to first upload without help.
 
@@ -195,7 +193,7 @@ Left:
 - Chat that cites its sources and remembers the conversation.
 - An MCP server, so AI agents can store, find and fetch artifacts with limited permissions.
 - A compare view between two versions of a build.
-- The test of the GitHub Action in `action/`, which posts Android builds to Telegram and works without a Fylo server. Offer it to about 30 open-source Android projects that already post builds by hand. If at least 5 still use it after two weeks, build on it. If not, stop. It needs a license and a first post on real Telegram before that.
+- The test of the GitHub Action in `action/`, which posts Android builds to Telegram and works without a Fylo server. Offer it to about 30 open-source Android projects that already post builds by hand. If at least 5 still use it after two weeks, build on it. If not, stop. It needs a first post on real Telegram before that.
 
 **Done when:** an agent can answer "which build introduced this config change?" from the vault, with a link.
 
