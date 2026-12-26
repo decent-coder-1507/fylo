@@ -173,6 +173,8 @@ export const getLocalPreviewAsset = async (fileId: string, type: "thumbnail" | "
  */
 export const getTextFileTypeInfo = (mimeType: string | null, fileName: string) => {
     const ext = path.extname(fileName).toLowerCase();
+    // The name of a synced file includes its path
+    const baseName = path.basename(fileName).toLowerCase();
     const mime = (mimeType || "").toLowerCase();
 
     // 1. Markdown
@@ -220,13 +222,13 @@ export const getTextFileTypeInfo = (mimeType: string | null, fileName: string) =
         "dockerfile": "dockerfile"
     };
 
-    if (codeExtensions[ext] || codeExtensions[fileName.toLowerCase()]) {
-        return { isText: true, type: "code", language: codeExtensions[ext] || codeExtensions[fileName.toLowerCase()] };
+    if (codeExtensions[ext] || codeExtensions[baseName]) {
+        return { isText: true, type: "code", language: codeExtensions[ext] || codeExtensions[baseName] };
     }
 
     // 4. Plain Text
     const textMimeTypes = ["text/plain", "text/csv", "text/tab-separated-values"];
-    if (ext === ".txt" || ext === ".csv" || textMimeTypes.includes(mime) || mime.startsWith("text/")) {
+    if ([".txt", ".log", ".csv", ".tsv"].includes(ext) || textMimeTypes.includes(mime) || mime.startsWith("text/")) {
         return { isText: true, type: "text", language: "plaintext" };
     }
 

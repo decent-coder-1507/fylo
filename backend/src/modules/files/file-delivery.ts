@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import path from "path";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
 import { readStoredFile, storedParts } from "../../lib/telegram/stored-file";
@@ -9,12 +10,15 @@ const STALLED_READER_MS = 5 * 60_000;
 
 /** Types a browser may show on Fylo's own address. Anything that can run scripts, such as HTML or SVG, is downloaded instead. */
 const canShow = (type: string) => type === "application/pdf" || (/^(image|audio|video)\//.test(type) && !type.includes("svg"));
+const UNKNOWN_TYPE = "application/octet-stream";
 const isMimeType = (value: string | null) => /^[\w.+-]+\/[\w.+-]+$/.test(value ?? "");
 
 function setHeaders(res: Response, name: string, storedType: string | null, inline: boolean): void {
-    const type = isMimeType(storedType) ? storedType! : "application/octet-stream";
+    if (isMimeType(storedType) && storedType !== UNKNOWN_TYPE) res.setHeader("Content-Type", storedType!);
+    // The command line sends no type, and a browser shows a PDF or a video only if it is told what it is
+    else res.type(path.extname(name) || UNKNOWN_TYPE);
+    const type = res.get("Content-Type")!;
     const encodedName = encodeURIComponent(name);
-    res.setHeader("Content-Type", type);
     res.setHeader("Content-Disposition", `${inline && canShow(type) ? "inline" : "attachment"}; filename="${encodedName}"; filename*=UTF-8''${encodedName}`);
     // The uploader chose both the content and the type, so neither may run anything here. Chrome shows no PDF in a sandbox.
     res.setHeader("X-Content-Type-Options", "nosniff");

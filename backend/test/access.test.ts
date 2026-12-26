@@ -57,3 +57,9 @@ test("the health check needs no token and says nothing else", async () => {
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { ok: true });
 });
+
+test("pages may only run the server's own code, including the checksums of large uploads", async () => {
+    const policy = (await call("GET", "/health")).headers.get("content-security-policy") ?? "";
+    assert.match(policy, /script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';/);
+    assert.match(policy, /default-src 'self'/);
+});

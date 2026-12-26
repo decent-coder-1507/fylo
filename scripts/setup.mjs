@@ -26,6 +26,8 @@ if (major < 22 || (major === 22 && minor < 13) || major === 23) {
 run("backend", "npm ci");
 run("backend", "npx prisma generate");
 run("frontend", "npm ci");
+// The server also serves the web app, so it uses the API at its own address. A frontend/.env.local for development must not change that.
+process.env.NEXT_PUBLIC_API_URL = "/api";
 run("frontend", "npm run build");
 run("cli", "npm ci");
 

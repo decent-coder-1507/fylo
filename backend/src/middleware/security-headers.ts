@@ -7,8 +7,8 @@ const previewHosts = globalStorageProvider instanceof LocalStorageProvider ? "" 
 
 const POLICY = Object.entries({
     "default-src": "'self'",
-    // Next.js puts small scripts and styles into its pages
-    "script-src": "'self' 'unsafe-inline'",
+    // Next.js puts small scripts and styles into its pages. The checksum of a large upload is made with WebAssembly.
+    "script-src": "'self' 'unsafe-inline' 'wasm-unsafe-eval'",
     "style-src": "'self' 'unsafe-inline'",
     "img-src": `'self' data: blob:${previewHosts}`,
     "media-src": "'self' blob:",

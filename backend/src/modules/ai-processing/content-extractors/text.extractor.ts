@@ -3,7 +3,7 @@ import { decodeText } from "../../previews/decode-text";
 import { ContentExtractionContext, ContentExtractionResult, ContentExtractor } from "./content-extractor";
 
 const TEXT_EXTENSIONS = new Set([
-    ".md", ".markdown", ".json", ".txt", ".csv", ".tsv", ".js", ".jsx", ".ts", ".tsx",
+    ".md", ".markdown", ".json", ".txt", ".log", ".csv", ".tsv", ".js", ".jsx", ".ts", ".tsx",
     ".html", ".htm", ".css", ".py", ".go", ".rs", ".java", ".cpp", ".c", ".h", ".cs",
     ".sh", ".bash", ".yaml", ".yml", ".xml", ".sql", ".ini", ".toml", ".php", ".rb",
     ".swift", ".kt", ".scala", ".gradle",

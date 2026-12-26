@@ -162,6 +162,7 @@ Done:
 - AI is off until a key is added.
 - `npm run setup` and `npm start`, or `docker compose up`. The database is prepared when the server starts.
 - An accurate landing page and README.
+- The Docker image is fixed: it could not start before. A full `docker compose up` still has to be tried.
 
 Left:
 - Extract text at upload, not from a Telegram download.
@@ -173,7 +174,18 @@ Left:
 
 ### Phase 3: good to use
 
-See the design section below.
+Done:
+- A new web app with home, files, search, share links and settings, for desktop and phone, light and dark, and usable from the keyboard.
+- Uploads in parts that show real progress, can be paused, and go on after the page was closed.
+- Share links that can be limited, listed and turned off. Files can be renamed and moved.
+- Search by name, project, version, commit and tag first, and then by meaning.
+- `fylo ls`, `search`, `share` and `rm`, and a `sync` that does not delete anything when something went wrong.
+
+Left:
+- Project pages with the history of builds.
+- A trash, so a deleted file can come back. It needs a decision on how long files stay in Telegram.
+- Removing the parts of large uploads that were never finished. They stay in Telegram until the upload is cancelled.
+- A test of the new web app on a real Telegram account.
 
 **Done when:** every item in the navigation works, and every status shown is real.
 

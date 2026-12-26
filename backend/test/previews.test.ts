@@ -170,3 +170,10 @@ test("an interrupted download leaves nothing behind, and leftovers of older vers
     assert.ok(!fs.existsSync(leftover));
     assert.ok(fs.existsSync("uploads/previews"));
 });
+
+test("build logs and a synced Dockerfile are shown as text", async () => {
+    const { getTextFileTypeInfo } = await import("../src/modules/previews/previews.service.ts");
+    assert.equal(getTextFileTypeInfo("application/octet-stream", "nightly/build.log").type, "text");
+    assert.equal(getTextFileTypeInfo(null, "app/Dockerfile").type, "code");
+    assert.equal(getTextFileTypeInfo("application/octet-stream", "app.apk").isText, false);
+});

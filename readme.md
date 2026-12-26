@@ -36,7 +36,7 @@ docker compose up -d --build
 
 ### Without Docker
 
-You need Node.js 22 or newer and an empty PostgreSQL database.
+You need Node.js 22.13 or newer (not 23) and an empty PostgreSQL database.
 ```bash
 npm run setup
 ```
@@ -47,7 +47,7 @@ npm start
 
 ### First use
 
-Open http://localhost:5000, enter your access token, and follow "Connect Telegram Account" to sign in. Then create a folder and upload a file.
+Open http://localhost:5000, enter your access token, and sign in to Telegram. Then create a folder and upload a file.
 
 To open Fylo from other devices, put a reverse proxy with HTTPS in front of it. Whoever has the access token can read and delete every file.
 
@@ -93,8 +93,9 @@ npm link
 ### 1. Authentication
 * **Standard Interactive Flow:**
   ```bash
-  fylo login <token>
+  fylo login
   ```
+  It asks for the token, checks it with the server and then saves it.
 * **CI/CD Non-Interactive Flow:** Set the `FYLO_API_KEY` (or `FYLO_TOKEN`) environment variable. The client automatically picks it up to authenticate all operations.
 
 ### 2. Configuration Settings
@@ -112,13 +113,29 @@ fylo upload release.zip --project my-app --version 1.0.0 --env production --tags
 ```
 
 ### 4. Directory Synchronization
-Compare local folders against remote vaults and upload only changed files. Can automatically clean up obsolete remote files:
+Upload the new and changed files of a folder. With `--delete`, files that are gone locally are also deleted from the vault:
 ```bash
 fylo sync ./dist --name app-builds --delete --yes
 ```
-If any file fails, `sync` lists it and exits with code 1. Add `--verify` to also check that Telegram still holds the unchanged files, and upload damaged ones again.
+* `--dry-run` shows what would happen without changing anything.
+* `--delete` needs `--name` or `--folder`. It deletes nothing if the local folder is empty or a file could not be uploaded. `--max-delete 20` also stops when more files than that would go.
+* `--keep-versions` keeps the earlier copy of every changed file. Without it, the new copy replaces the old one.
+* `.git`, `node_modules`, `.env` and `.env.*` are never uploaded. Add your own rules with `--exclude` or in a `.fyloignore` file, written like a `.gitignore`. A rule such as `!.env.example` brings a file back.
+* Links are not followed.
 
-### 5. Restoring
+If any file fails, `sync` lists it and exits with code 1. Run it again to continue; large files go on where they stopped. Add `--verify` to also check that Telegram still holds the unchanged files, and upload damaged ones again.
+
+### 5. Finding, Sharing and Deleting
+```bash
+fylo ls app-builds              # Files of a folder, with their IDs
+fylo search invoice march       # By name, project, version or tag, and by meaning if AI is on
+fylo share create <file-id> --hours 24 --max-uses 3
+fylo share list
+fylo share off <link-id>        # The link stops working
+fylo rm <file-id>               # Deletes the file from Telegram for good
+```
+
+### 6. Restoring
 Every file is checked against its checksum before it is put in place. Local files that differ are kept unless you add `--overwrite`.
 ```bash
 fylo folders                              # List folders and their IDs
@@ -127,7 +144,7 @@ fylo restore ./restored --all             # The whole vault, one subdirectory pe
 fylo download <file-id>                   # A single file
 ```
 
-### 6. Checking the Vault
+### 7. Checking the Vault
 ```bash
 fylo doctor          # Check that Telegram still holds every file, by message and size
 fylo doctor --deep   # Download every file and compare checksums
@@ -137,7 +154,7 @@ Run `fylo doctor --deep --fix` once after upgrading from a version before Decemb
 
 Images that were re-encoded cannot be recovered from Telegram. If you still have the originals, `fylo sync <dir> --name <folder> --verify` uploads them again.
 
-### 7. Backing Up the Index
+### 8. Backing Up the Index
 The database is the only record of which Telegram messages hold which files. Save a copy regularly, somewhere other than the server:
 ```bash
 fylo index export fylo-index.json

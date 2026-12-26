@@ -166,3 +166,16 @@ test("checking files validates its input", async () => {
         assert.equal((await call("/files/check", { method: "POST", body })).status, 400);
     }
 });
+
+test("files stored without a type are shown by their extension, except those that can run scripts", async () => {
+    const shown = async (name: string) => {
+        const { id } = await upload(name, Buffer.from(name));
+        const { url } = await (await call(`/files/${id}/download-link`, { method: "POST", body: JSON.stringify({ inline: true }) })).json() as any;
+        const { headers } = await call(url.replace("/api", ""));
+        return [headers.get("content-type"), headers.get("content-disposition")!.split(";")[0]];
+    };
+    assert.deepEqual(await shown("docs/a.pdf"), ["application/pdf", "inline"]);
+    assert.deepEqual(await shown("a.mp4"), ["video/mp4", "inline"]);
+    assert.deepEqual(await shown("a.unknown"), ["application/octet-stream", "attachment"]);
+    for (const name of ["a.html", "a.svg"]) assert.equal((await shown(name))[1], "attachment");
+});
