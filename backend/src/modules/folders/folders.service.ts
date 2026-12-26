@@ -1,6 +1,6 @@
 import prisma from "../../lib/db/prisma";
 import { HttpError } from "../../lib/http-error";
-import { withFolderLock } from "../../lib/lock";
+import { withFolderLock, withLock } from "../../lib/lock";
 import { createTelegramFolderChannel, deleteTelegramFolderChannel, renameTelegramFolderChannel } from "../../lib/telegram/channels";
 import { deletePreviewAssets } from "../previews/previews.service";
 import { findFolder } from "./folders.repository";
@@ -12,6 +12,19 @@ function requireName(name: unknown): string {
     if (!title) throw new HttpError(400, "A folder name is required");
     if (title.length > MAX_NAME_LENGTH) throw new HttpError(400, `Folder names can be up to ${MAX_NAME_LENGTH} characters`);
     return title;
+}
+
+/**
+ * Returns the folder with this name, or creates it. Safe to repeat, and two programs asking at the same
+ * time get the same folder.
+ */
+export async function findOrCreateFolderService(name: unknown) {
+    const title = requireName(name);
+    return withLock(`folder-name:${title.toLowerCase()}`, async () => {
+        const matches = await prisma.folder.findMany({ where: { name: { equals: title, mode: "insensitive" } }, take: 2 });
+        if (matches.length > 1) throw new HttpError(409, `Several folders are called "${title}". Use the folder's ID instead.`, "NAME_NOT_UNIQUE");
+        return matches.length ? { folder: matches[0], created: false } : { folder: await createFolderService(title), created: true };
+    });
 }
 
 export async function createFolderService(name: unknown) {

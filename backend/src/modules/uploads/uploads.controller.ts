@@ -42,8 +42,9 @@ export const getUploadSessionController = async (req: Request, res: Response) =>
     res.json(await requireSession(req.params.id as string));
 };
 
-export const listUploadSessionsController = async (_req: Request, res: Response) => {
-    res.json(await listSessions());
+export const listUploadSessionsController = async (req: Request, res: Response) => {
+    const { unfinished, checksum } = req.query;
+    res.json(await listSessions({ unfinished: unfinished === "true", checksum: typeof checksum === "string" ? checksum : undefined }));
 };
 
 export const uploadSessionChunkController = async (req: Request, res: Response) => {

@@ -38,7 +38,12 @@ export async function requireSession(id: string): Promise<UploadSession> {
     return session;
 }
 
-export const listSessions = () => prisma.uploadSession.findMany({ orderBy: { createdAt: "desc" }, take: 50 });
+export const listSessions = (filter: { unfinished?: boolean; checksum?: string } = {}) =>
+    prisma.uploadSession.findMany({
+        where: { ...(filter.unfinished && { fileId: null }), ...(filter.checksum && { checksum: filter.checksum }) },
+        orderBy: { createdAt: "desc" },
+        take: 50,
+    });
 
 export async function createSession(details: {
     fileName: string;

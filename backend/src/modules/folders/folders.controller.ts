@@ -2,10 +2,13 @@ import { Request, Response } from "express";
 import { HttpError } from "../../lib/http-error";
 import { describeFolder, listFolderEntries } from "./folder-entries";
 import { findFolders, findFolderWithFiles } from "./folders.repository";
-import { createFolderService, deleteFolderService, renameFolderService } from "./folders.service";
+import { createFolderService, deleteFolderService, findOrCreateFolderService, renameFolderService } from "./folders.service";
 
 export const createFolderController = async (req: Request, res: Response) => {
-    res.status(201).json(await createFolderService(req.body?.name));
+    const { name, reuse } = req.body ?? {};
+    if (reuse !== true) return res.status(201).json(await createFolderService(name));
+    const { folder, created } = await findOrCreateFolderService(name);
+    res.status(created ? 201 : 200).json(folder);
 };
 
 export const listFoldersController = async (_req: Request, res: Response) => {

@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { HttpError } from "../../lib/http-error";
+import { respondWhenDone } from "../../lib/respond-when-done";
 import { createDownloadTicket } from "../../middleware/download-ticket";
 import { searchFilesService } from "../search/search.service";
 import { checkFiles, repairFile } from "./files.integrity";
@@ -28,41 +29,17 @@ export const getFileController = async (req: Request, res: Response) => {
 
 const MAX_CHECKED_FILES = 100;
 
-const HEARTBEAT_MS = 15_000;
-
-/**
- * Answers with JSON when slow work is done. Checking a large file can take longer than clients and proxies
- * wait for a silent server, so after a while this sends spaces, which JSON allows before the content.
- * By then the status is already 200, so a late failure is reported as { error } in the body.
- */
-const respondWhenDone = async (res: Response, work: () => Promise<unknown>, failure: string) => {
-    const heartbeat = setInterval(() => {
-        if (!res.headersSent) res.type("json");
-        res.write(" ");
-    }, HEARTBEAT_MS);
-    try {
-        const result = await work();
-        res.headersSent ? res.end(JSON.stringify(result)) : res.json(result);
-    } catch (error: any) {
-        console.error(`❌ ${failure}:`, error);
-        const body = { error: error?.message || failure };
-        res.headersSent ? res.end(JSON.stringify(body)) : res.status(500).json(body);
-    } finally {
-        clearInterval(heartbeat);
-    }
-};
-
 export const checkFilesController = async (req: Request, res: Response) => {
     const { ids, deep } = req.body ?? {};
     const valid = Array.isArray(ids) && ids.length > 0 && ids.length <= MAX_CHECKED_FILES && ids.every((id) => typeof id === "string");
     if (!valid) {
         throw new HttpError(400, `ids must be a list of 1 to ${MAX_CHECKED_FILES} file IDs`);
     }
-    await respondWhenDone(res, () => checkFiles(ids, deep === true), "Failed to check files");
+    await respondWhenDone(res, () => checkFiles(ids, deep === true));
 };
 
 export const repairFileController = async (req: Request, res: Response) => {
-    await respondWhenDone(res, () => repairFile(req.params.id as string), "Failed to repair file");
+    await respondWhenDone(res, () => repairFile(req.params.id as string));
 };
 
 const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);

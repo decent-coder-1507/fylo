@@ -1,4 +1,5 @@
 import prisma from "../../lib/db/prisma";
+import { HttpError } from "../../lib/http-error";
 import { withStorage } from "../../lib/telegram/stored-file";
 
 /**
@@ -63,22 +64,20 @@ async function readIndex(db: typeof prisma) {
     };
 }
 
-export class InvalidIndexError extends Error {}
-
 /** Adds what the database is missing. Folders and files that are already there are never changed. */
 export async function importIndex(index: any) {
     if (index?.format !== FORMAT || !Array.isArray(index.folders) || !Array.isArray(index.files)) {
-        throw new InvalidIndexError("This is not a Fylo index file");
+        throw new HttpError(400, "This is not a Fylo index file");
     }
     if (index.version !== VERSION) {
-        throw new InvalidIndexError(`This index is version ${index.version}, but this server reads version ${VERSION}`);
+        throw new HttpError(400, `This index is version ${index.version}, but this server reads version ${VERSION}`);
     }
 
     // Check everything first, so a bad index is refused whole instead of being added in part
     const listed = new Set(index.folders.map((folder: any) => folder.id));
     const stray = index.files.find((file: any) => file.folderId && !listed.has(file.folderId));
     if (stray) {
-        throw new InvalidIndexError(`The index lists "${stray.name}" in a folder it does not describe`);
+        throw new HttpError(400, `The index lists "${stray.name}" in a folder it does not describe`);
     }
 
     const added = { folders: 0, files: 0 };

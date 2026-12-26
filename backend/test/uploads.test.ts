@@ -190,3 +190,22 @@ test("a file or folder stays when Telegram refuses to delete it", async () => {
     }
     assert.equal(await prisma.folder.count({ where: { id: folder.id } }), 0);
 });
+
+test("two programs asking for a folder by name at once get the same one", async () => {
+    const ask = (name: string, reuse?: boolean) => api("POST", "/folders", { name, reuse });
+    const [one, two] = await Promise.all([ask("Nightly", true), ask(" nightly ", true)]);
+    assert.deepEqual([one.status, two.status].sort(), [200, 201]);
+    assert.equal(one.body.id, two.body.id);
+
+    assert.equal((await ask("Nightly")).status, 201, "without reuse a second folder is made");
+    assert.equal((await ask("Nightly", true)).status, 409);
+});
+
+test("an unfinished upload can be found by its checksum", async () => {
+    const checksum = "c".repeat(64);
+    const { body: session } = await api("POST", "/uploads/sessions", { fileName: "find-me.bin", size: 5, checksum });
+    const find = async () => (await api("GET", `/uploads/sessions?unfinished=true&checksum=${checksum}`)).body.map((s: any) => s.id);
+    assert.deepEqual(await find(), [session.id]);
+    await api("POST", "/uploads", form("file", Buffer.from("12345"), "find-me.bin", { sessionId: session.id }));
+    assert.deepEqual(await find(), []);
+});
