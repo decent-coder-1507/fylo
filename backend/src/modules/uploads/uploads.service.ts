@@ -40,7 +40,7 @@ export async function requireSession(id: string): Promise<UploadSession> {
 
 export const listSessions = (filter: { unfinished?: boolean; checksum?: string } = {}) =>
     prisma.uploadSession.findMany({
-        where: { ...(filter.unfinished && { fileId: null }), ...(filter.checksum && { checksum: filter.checksum }) },
+        where: { ...(filter.unfinished && { fileId: null, status: { not: "COMPLETED" } }), ...(filter.checksum && { checksum: filter.checksum }) },
         orderBy: { createdAt: "desc" },
         take: 50,
     });
@@ -155,10 +155,19 @@ async function startProcessing(fileId: string, source?: NonNullable<Awaited<Retu
     scheduleAiProcessing(fileId);
 }
 
-const existingFile = async (session: UploadSession) => ({
-    file: await prisma.file.findUniqueOrThrow({ where: { id: session.fileId! } }),
-    deduplicated: session.deduplicated,
-});
+/** The file a finished upload became, or null while it is unfinished. */
+async function finishedFile(session: UploadSession) {
+    requireExistingFile(session);
+    if (!session.fileId) return null;
+    return { file: await prisma.file.findUniqueOrThrow({ where: { id: session.fileId } }), deduplicated: session.deduplicated };
+}
+
+/** The plan of a finished upload still lists its parts as stored, but they went with the file when it was deleted. */
+function requireExistingFile({ status, fileId }: UploadSession): void {
+    if (status === "COMPLETED" && !fileId) {
+        throw new HttpError(409, "The file of this upload was deleted. Start a new upload.", "FILE_DELETED");
+    }
+}
 
 /** Stores a file that has arrived whole. With a session, the session decides its name and folder. */
 export async function uploadFile(upload: {
@@ -177,7 +186,8 @@ export async function uploadFile(upload: {
 
     return withLock(`session:${id}`, async () => {
         const session = await requireSession(id);
-        if (session.fileId) return existingFile(session);
+        const finished = await finishedFile(session);
+        if (finished) return finished;
 
         try {
             const folder = await requireFolder(session.folderId);
@@ -205,7 +215,7 @@ export async function uploadFile(upload: {
             await startProcessing(file.id);
             return { file, deduplicated: false };
         } catch (error) {
-            await prisma.uploadSession.updateMany({ where: { id }, data: { status: "FAILED" } }).catch(() => {});
+            await prisma.uploadSession.updateMany({ where: { id, fileId: null }, data: { status: "FAILED" } }).catch(() => {});
             throw error;
         }
     });
@@ -221,6 +231,7 @@ function requireChunk(session: UploadSession, index: number): PlannedChunk {
 export async function uploadChunk(sessionId: string, index: number, filePath: string, expectedChecksum?: string) {
     return withLock(`chunk:${sessionId}:${index}`, async () => {
         const session = await requireSession(sessionId);
+        requireExistingFile(session);
         const chunk = requireChunk(session, index);
 
         const { size } = await fs.promises.stat(filePath);
@@ -253,7 +264,8 @@ export async function uploadChunk(sessionId: string, index: number, filePath: st
 export async function completeSession(sessionId: string) {
     return withLock(`session:${sessionId}`, async () => {
         const session = await requireSession(sessionId);
-        if (session.fileId) return existingFile(session);
+        const finished = await finishedFile(session);
+        if (finished) return finished;
 
         const chunks = planOf(session)?.chunks ?? [];
         const missing = chunks.filter((chunk) => chunk.status !== "completed").map((chunk) => chunk.index);
@@ -272,14 +284,16 @@ export async function completeSession(sessionId: string) {
 /** Drops an upload that will not be finished, with the parts Telegram already has. */
 export async function deleteSession(sessionId: string) {
     return withLock(`session:${sessionId}`, async () => {
-        const { fileId, folderId, fileName, size, createdAt, plan } = await requireSession(sessionId);
+        const { fileId, folderId, fileName, size, status, createdAt, plan } = await requireSession(sessionId);
         if (fileId) throw new HttpError(409, "This upload is already finished. Delete the file instead.");
 
-        const stored = ((plan as unknown as UploadPlan | null)?.chunks ?? []).filter((chunk) => chunk.telegramMessageId);
+        // Once an upload is finished, its messages belong to the file, and a duplicate may still use them
+        const chunks = status === "COMPLETED" ? [] : (plan as unknown as UploadPlan | null)?.chunks ?? [];
+        const stored = chunks.filter((chunk) => chunk.telegramMessageId);
         const folder = folderId ? await findFolder(folderId) : null;
         if (stored.length && (folder || !folderId)) {
-            const chunks = stored.map((chunk) => ({ chunkIndex: chunk.index, size: chunk.size, telegramMessageId: chunk.telegramMessageId! }));
-            const messageIds = await findOwnMessages({ name: fileName, size, telegramMessageId: 0, isChunked: true, folder, chunks, createdAt });
+            const parts = stored.map((chunk) => ({ chunkIndex: chunk.index, size: chunk.size, telegramMessageId: chunk.telegramMessageId! }));
+            const messageIds = await findOwnMessages({ name: fileName, size, telegramMessageId: 0, isChunked: true, folder, chunks: parts, createdAt });
             if (messageIds.length) {
                 await withTelegramRetries(() => withStallLimit(() => client.deleteMessages(telegramPeer(folder), messageIds, { revoke: true })));
             }

@@ -209,3 +209,33 @@ test("an unfinished upload can be found by its checksum", async () => {
     await api("POST", "/uploads", form("file", Buffer.from("12345"), "find-me.bin", { sessionId: session.id }));
     assert.deepEqual(await find(), []);
 });
+
+test("an upload whose file was deleted can't bring it back or harm a duplicate", async () => {
+    const folder = await newFolder("Back again");
+    const data = largeFile(5);
+    const session = await startSession("app.zip", data.length, folder.id);
+    const [first, second] = partsOf(data);
+    await sendPart(session.id, 0, first);
+    await sendPart(session.id, 1, second);
+    const file = (await api("POST", `/uploads/sessions/${session.id}/verify`)).body;
+    await deleteFileService(file.id);
+
+    assert.equal((await api("POST", `/uploads/sessions/${session.id}/verify`)).status, 409);
+    assert.equal((await sendPart(session.id, 0, first)).status, 409);
+    assert.equal((await api("POST", "/uploads", form("file", Buffer.from("x"), "app.zip", { sessionId: session.id }))).status, 409);
+    const unfinished = (await api("GET", "/uploads/sessions?unfinished=true")).body;
+    assert.ok(!unfinished.some((s: any) => s.id === session.id));
+    assert.equal(await prisma.file.count({ where: { name: "app.zip" } }), 0);
+
+    // The copy shares its messages with the deleted original
+    const other = await startSession("one.zip", data.length, folder.id);
+    await sendPart(other.id, 0, first);
+    await sendPart(other.id, 1, second);
+    const original = (await api("POST", `/uploads/sessions/${other.id}/verify`)).body;
+    const { telegramMessageId, isChunked, totalChunks, size } = original;
+    const parts = await prisma.fileChunk.findMany({ where: { fileId: original.id }, select: { chunkIndex: true, telegramMessageId: true, size: true } });
+    const copy = await prisma.file.create({ data: { name: "two.zip", folderId: folder.id, telegramMessageId, isChunked, totalChunks, size, chunks: { create: parts } } });
+    await deleteFileService(original.id);
+    assert.equal((await api("DELETE", `/uploads/sessions/${other.id}`)).status, 200);
+    assert.ok((await read(copy.id)).equals(data));
+});
