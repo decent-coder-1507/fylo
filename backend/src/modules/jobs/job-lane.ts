@@ -28,18 +28,27 @@ export class JobLane {
         clearTimeout(this.timer);
     }
 
-    /** Call after adding a job. Does nothing in a process that does not run jobs. */
+    /**
+     * Call after adding a job. Does nothing in a process that does not run jobs. After an error the lane keeps to
+     * its wait, because trying again for every new job would only stretch a rate limit.
+     */
+    public jobAdded(): void {
+        if (this.running || this.errorsInARow === 0) this.wake();
+    }
+
+    /** Looks for work at once, for example after signing in or when someone asks to try again. */
     public wake(): void {
         if (!this.step) return;
         if (this.running) {
             this.wokenWhileRunning = true;
             return;
         }
-        clearTimeout(this.timer);
+        this.errorsInARow = 0;
         void this.run();
     }
 
     private async run(): Promise<void> {
+        clearTimeout(this.timer);
         this.running = true;
         let result: StepResult = "idle";
         let delay = this.retryDelayMs;
@@ -57,7 +66,7 @@ export class JobLane {
         this.running = false;
 
         if (this.step && result === "waiting") {
-            this.timer = setTimeout(() => this.wake(), delay);
+            this.timer = setTimeout(() => void this.run(), delay);
             this.timer.unref();
         }
     }
@@ -65,3 +74,4 @@ export class JobLane {
 
 export const previewLane = new JobLane("Previews");
 export const aiLane = new JobLane("AI");
+export const embeddingLane = new JobLane("Search vectors");

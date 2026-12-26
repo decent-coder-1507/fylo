@@ -1,10 +1,12 @@
 import prisma from "../../lib/db/prisma";
 import { aiConfig, findSimilarFiles, globalAiService, VectorMatch } from "../ai";
-import { findFiles } from "../files/files.repository";
+
+export type SearchMode = "semantic" | "keyword" | "hybrid";
 
 export interface SearchFilesQuery {
     query: string;
-    mode?: "semantic" | "keyword" | "hybrid";
+    /** "keyword" leaves out the search by meaning. The other two are the same. */
+    mode?: SearchMode;
     folderId?: string;
     limit?: number;
     minScore?: number;
@@ -12,134 +14,75 @@ export interface SearchFilesQuery {
 
 export interface SearchFilesResponse {
     files: any[];
-    mode: "semantic" | "keyword" | "hybrid";
+    /** "keyword" when the search by meaning was left out, or was not possible. */
+    mode: SearchMode;
     count: number;
 }
 
+const MAX_RESULTS = 100;
+/** Someone is waiting, and matches by name are already known. */
+const MEANING_TIMEOUT_MS = 5000;
+
+/**
+ * Files that contain every word of the query in their name, project, version, commit, branch, environment or tags.
+ * Best first: the exact name, names that start with the query, names that contain it, names with all its words.
+ * A synced file's name includes its path, so the part after the last slash counts as a name too.
+ */
+async function findByWords(query: string, limit: number, folderId?: string): Promise<string[]> {
+    const phrase = query.toLowerCase();
+    const words = phrase.split(/\s+/).map((word) => `%${word.replace(/[\\%_]/g, "\\$&")}%`);
+    const matches = await prisma.$queryRaw<Array<{ id: string }>>`
+        SELECT f."id"
+        FROM "File" f, lower(f."name") AS full_name, regexp_replace(lower(f."name"), '^.*/', '') AS base_name
+        WHERE concat_ws(' ', f."name", f."projectName", f."projectVersion", f."commitHash", f."branchName", f."buildEnv",
+                array_to_string(f."tags", ' ')) ILIKE ALL (${words}::text[])
+          AND (${folderId ?? null}::text IS NULL OR f."folderId" = ${folderId ?? null})
+        ORDER BY
+            CASE
+                WHEN ${phrase} IN (full_name, base_name) THEN 0
+                WHEN starts_with(full_name, ${phrase}) OR starts_with(base_name, ${phrase}) THEN 1
+                WHEN strpos(full_name, ${phrase}) > 0 THEN 2
+                WHEN f."name" ILIKE ALL (${words}::text[]) THEN 3
+                ELSE 4
+            END,
+            f."createdAt" DESC, f."id"
+        LIMIT ${limit}`;
+    return matches.map(({ id }) => id);
+}
+
+/** Null when it is not possible, so that matches by name are still found. */
+async function findByMeaning(query: string, limit: number, folderId?: string): Promise<VectorMatch[] | null> {
+    if (!aiConfig.geminiApiKey) return null;
+    try {
+        const { values } = await globalAiService.embed({ text: query, timeoutMs: MEANING_TIMEOUT_MS, attempts: 1 });
+        return await findSimilarFiles(values, { limit, folderId });
+    } catch (error) {
+        console.error("⚠️ [SearchService] Only searching names, because the search by meaning failed:", error);
+        return null;
+    }
+}
+
+/** Searches by name and by meaning. Matches by name always come first. */
 export const searchFilesService = async (params: SearchFilesQuery): Promise<SearchFilesResponse> => {
-    const { query, folderId, limit = 10, minScore = 0.2 } = params;
-    // Without AI there is nothing to compare meanings with, so match names and tags instead
-    const mode = aiConfig.geminiApiKey ? params.mode ?? "semantic" : "keyword";
+    const { folderId, mode = "hybrid", minScore = 0.2 } = params;
+    const query = params.query?.trim();
+    const limit = Math.min(Math.max(1, Math.floor(params.limit ?? 10)), MAX_RESULTS);
+    if (!query) return { files: [], mode, count: 0 };
 
-    if (!query || query.trim() === "") {
-        return { files: [], mode: mode as any, count: 0 };
+    const byWords = await findByWords(query, limit, folderId);
+    const byMeaning = mode === "keyword" ? null : await findByMeaning(query, limit + byWords.length, folderId);
+
+    const scores = new Map(byWords.map((id) => [id, 1]));
+    for (const { fileId, score } of byMeaning ?? []) {
+        if (score >= minScore && !scores.has(fileId)) scores.set(fileId, score);
     }
 
-    let semanticResults: VectorMatch[] = [];
-
-    // 1. Vector Search (Semantic)
-    if (mode === "semantic" || mode === "hybrid") {
-        try {
-            console.log(`🔍 [SearchService] Generating query embedding for: "${query}"`);
-            const embeddingResponse = await globalAiService.embed({ text: query });
-            const queryVector = embeddingResponse.values;
-
-            semanticResults = await findSimilarFiles(queryVector, { limit: limit * 2, folderId });
-        } catch (err) {
-            console.error("⚠️ [SearchService] Vector search failed:", err);
-            if (mode === "semantic") {
-                console.log("🔄 [SearchService] Falling back to keyword search due to vector error.");
-                return searchFilesService({ ...params, mode: "keyword" });
-            }
-        }
-    }
-
-    // 2. Keyword Search
-    let keywordResults: any[] = [];
-    if (mode === "keyword" || mode === "hybrid") {
-        const listQueryResults = await findFiles({
-            search: query,
-            folderId,
-            limit: limit * 2,
-        });
-        keywordResults = listQueryResults.files;
-    }
-
-    // 3. Merging & Ranking (Supports future Hybrid search)
-    let finalFilesWithScores: Array<{ file: any; score: number }> = [];
-
-    if (mode === "semantic") {
-        const fileIds = semanticResults.map(r => r.fileId);
-        const files = await prisma.file.findMany({
-            where: { id: { in: fileIds } },
-            include: { folder: true, aiProcessing: true }
-        });
-
-        const queryTerms = query.toLowerCase().split(/\s+/).filter(Boolean);
-        finalFilesWithScores = files.map(file => {
-            const vectorResult = semanticResults.find(r => r.fileId === file.id);
-            let score = vectorResult?.score ?? 0;
-
-            if (file.name.toLowerCase() === query.toLowerCase()) {
-                score += 0.20;
-            } else {
-                const nameLower = file.name.toLowerCase();
-                let matches = 0;
-                for (const term of queryTerms) {
-                    if (nameLower.includes(term)) matches++;
-                }
-                if (matches > 0) {
-                    score += 0.05 * (matches / queryTerms.length);
-                }
-            }
-
-            const tagsLower = file.tags.map(t => t.toLowerCase());
-            for (const term of queryTerms) {
-                if (tagsLower.includes(term)) {
-                    score += 0.05;
-                }
-            }
-
-            return {
-                file,
-                score: Math.min(score, 1.0)
-            };
-        }).filter(r => r.score >= minScore);
-
-        finalFilesWithScores.sort((a, b) => b.score - a.score);
-    } else if (mode === "keyword") {
-        finalFilesWithScores = keywordResults.map(file => ({
-            file,
-            score: 1.0
-        }));
-    } else if (mode === "hybrid") {
-        const fileMap = new Map<string, { file: any; score: number }>();
-
-        keywordResults.forEach((file, index) => {
-            const keywordScore = 1 / (index + 1);
-            fileMap.set(file.id, { file, score: keywordScore * 0.5 });
-        });
-
-        const semanticIds = semanticResults.map(r => r.fileId);
-        const semanticFiles = await prisma.file.findMany({
-            where: { id: { in: semanticIds } },
-            include: { folder: true, aiProcessing: true }
-        });
-
-        semanticFiles.forEach(file => {
-            const vectorResult = semanticResults.find(r => r.fileId === file.id);
-            const vectorScore = vectorResult?.score ?? 0;
-            
-            const existing = fileMap.get(file.id);
-            if (existing) {
-                existing.score = existing.score + (vectorScore * 0.5);
-            } else {
-                fileMap.set(file.id, { file, score: vectorScore * 0.5 });
-            }
-        });
-
-        finalFilesWithScores = Array.from(fileMap.values()).filter(r => r.score >= minScore);
-        finalFilesWithScores.sort((a, b) => b.score - a.score);
-    }
-
-    const paginatedResults = finalFilesWithScores.slice(0, limit);
-
-    return {
-        files: paginatedResults.map(r => ({
-            ...r.file,
-            searchScore: r.score
-        })),
-        mode,
-        count: paginatedResults.length
-    };
+    const ids = [...scores.keys()].slice(0, limit);
+    const found = await prisma.file.findMany({
+        where: { id: { in: ids } },
+        include: { folder: true, aiProcessing: { omit: { extractedText: true } } },
+    });
+    const files = ids.flatMap((id) => found.find((file) => file.id === id) ?? [])
+        .map((file) => ({ ...file, searchScore: scores.get(file.id) }));
+    return { files, mode: byMeaning ? mode : "keyword", count: files.length };
 };

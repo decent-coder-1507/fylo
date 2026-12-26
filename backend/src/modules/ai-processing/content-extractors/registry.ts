@@ -1,5 +1,4 @@
 import { ContentExtractor } from "./content-extractor";
-import { ImageContentExtractor } from "./image.extractor";
 import { PdfContentExtractor } from "./pdf.extractor";
 import { TextContentExtractor } from "./text.extractor";
 
@@ -13,6 +12,5 @@ export class ContentExtractorRegistry {
 
 export const globalContentExtractorRegistry = new ContentExtractorRegistry([
     new PdfContentExtractor(),
-    new ImageContentExtractor(),
     new TextContentExtractor(),
 ]);

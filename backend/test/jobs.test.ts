@@ -6,7 +6,7 @@ import { pg, prisma } from "./postgres.ts";
 // Loaded once the database is in place. A static import would not wait for it.
 const { newFolder, upload } = await import("./helpers.ts");
 const { aiConfig, AiRateLimitError, embeddingKey, findSimilarFiles, globalAiService, saveEmbedding } = await import("../src/modules/ai/index.ts");
-const { applyAiSetting, nextAiJob, nextPreview } = await import("../src/modules/jobs/worker.ts");
+const { applyAiSetting, nextAiJob, nextEmbedding, nextPreview } = await import("../src/modules/jobs/worker.ts");
 const { JobLane } = await import("../src/modules/jobs/job-lane.ts");
 const { deleteFileService } = await import("../src/modules/files/files.service.ts");
 const { searchFilesService } = await import("../src/modules/search/search.service.ts");
@@ -29,6 +29,11 @@ const drain = async (step: () => Promise<string>) => {
         if (result !== "worked") return result;
     }
     throw new Error("the worker never finished");
+};
+const drainAi = async () => {
+    const result = await drain(nextAiJob);
+    await drain(nextEmbedding);
+    return result;
 };
 const recorded = () => new Promise((resolve) => setTimeout(resolve, 50)); // Uploads don't wait for the AI job to be recorded
 const preview = (fileId: string) => prisma.filePreview.findUniqueOrThrow({ where: { fileId } });
@@ -106,7 +111,7 @@ test("text files are summarised, and found by meaning", async () => {
     const trip = await upload("b.txt", Buffer.from("Holiday in Rome"));
     const motor = await upload("c.txt", Buffer.from("Engine manual"));
     await recorded();
-    assert.equal(await drain(nextAiJob), "idle");
+    assert.equal(await drainAi(), "idle");
     assert.deepEqual([(await aiJob(bill.id)).status, (await aiJob(bill.id)).summary], ["COMPLETED", "A summary"]);
 
     const search = async (query: string, folderId?: string) => (await searchFilesService({ query, folderId, minScore: 0.5 })).files.map((f) => f.id);
@@ -127,11 +132,11 @@ test("text files are summarised, and found by meaning", async () => {
 test("files are embedded again after the model changes, and old vectors are not searched", async () => {
     const file = await upload("a.txt", Buffer.from("Invoice"));
     await recorded();
-    await drain(nextAiJob);
+    await drainAi();
     await prisma.fileEmbedding.update({ where: { fileId: file.id }, data: { model: "older-model/768" } });
     assert.deepEqual(await findSimilarFiles(vectorFor("invoice")), []);
 
-    await drain(nextAiJob);
+    await drainAi();
     assert.equal((await prisma.fileEmbedding.findUniqueOrThrow({ where: { fileId: file.id } })).model, embeddingKey);
 });
 
@@ -146,7 +151,7 @@ test("without an AI key files are skipped and search uses names, and adding a ke
 
     aiConfig.geminiApiKey = "test";
     await applyAiSetting();
-    assert.equal(await drain(nextAiJob), "idle");
+    assert.equal(await drainAi(), "idle");
     assert.equal((await aiJob(file.id)).status, "COMPLETED");
     assert.equal(await prisma.fileEmbedding.count(), 1);
 });
@@ -172,7 +177,7 @@ test("a file the AI can't handle fails after three attempts, and so do jobs left
     t.mock.method(ai, "generateStructured", async () => { throw new Error("bad answer"); });
 
     for (const status of ["PENDING", "PENDING", "FAILED"]) {
-        await drain(nextAiJob);
+        await drainAi();
         assert.equal((await aiJob(file.id)).status, status);
         await prisma.fileAiProcessing.update({ where: { fileId: file.id }, data: { startedAt: minutesAgo(2) } });
     }
@@ -186,7 +191,7 @@ test("only the start of a large text file is read, and other large files are lef
     await prisma.file.update({ where: { id: pdf.id }, data: { size: 60 * 1024 * 1024 } });
     await recorded();
     const reads = tMessages();
-    await drain(nextAiJob);
+    await drainAi();
     reads.stop();
     assert.equal((await aiJob(big.id)).status, "COMPLETED");
     assert.equal((await aiJob(pdf.id)).status, "SKIPPED");

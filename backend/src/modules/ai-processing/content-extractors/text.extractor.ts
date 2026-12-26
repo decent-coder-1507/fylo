@@ -1,4 +1,5 @@
 import path from "path";
+import { decodeText } from "../../previews/decode-text";
 import { ContentExtractionContext, ContentExtractionResult, ContentExtractor } from "./content-extractor";
 
 const TEXT_EXTENSIONS = new Set([
@@ -18,18 +19,18 @@ export class TextContentExtractor implements ContentExtractor {
         return TEXT_EXTENSIONS.has(extension) || mime.startsWith("text/") || mime === "application/json";
     }
 
-    public async extract(context: ContentExtractionContext): Promise<ContentExtractionResult> {
-        const decoded = context.buffer.toString("utf8").replace(/\r\n?/g, "\n");
+    public async extract(context: ContentExtractionContext): Promise<ContentExtractionResult | null> {
+        const decoded = decodeText(context.buffer)?.replace(/\r\n?/g, "\n");
+        if (decoded === undefined) return null;
+
         const truncated = decoded.length > MAX_TEXT_CHARS;
-        const text = decoded.slice(0, MAX_TEXT_CHARS).replace(/[^\S\n]+/g, " ").trim();
+        // Indentation carries meaning in YAML and Python, so only the ends of lines are trimmed
+        const text = decoded.slice(0, MAX_TEXT_CHARS).split("\n").map((line) => line.trimEnd()).join("\n").trimEnd();
 
         return {
             text,
             truncated,
-            metadata: {
-                extractor: this.name,
-                encoding: "utf-8",
-            },
+            metadata: { extractor: this.name },
         };
     }
 }

@@ -6,8 +6,8 @@ dotenv.config();
 
 export const aiConfig = {
     geminiApiKey: process.env.GEMINI_API_KEY || "",
-    flashModel: process.env.GEMINI_FLASH_MODEL || "gemini-2.5-flash",
-    proModel: process.env.GEMINI_PRO_MODEL || "gemini-2.5-pro",
+    flashModel: process.env.GEMINI_FLASH_MODEL || "gemini-3.5-flash-lite",
+    proModel: process.env.GEMINI_PRO_MODEL || "gemini-3.8-flash",
     embeddingModel: process.env.GEMINI_EMBEDDING_MODEL || "gemini-embedding-2",
 };
 

@@ -1,26 +1,12 @@
 import { Request, Response } from "express";
+import { HttpError } from "../../lib/http-error";
 import { chatService } from "./chat.service";
 
+const text = (value: unknown) => (typeof value === "string" && value.trim() ? value : undefined);
+
 export const chatController = async (req: Request, res: Response) => {
-    try {
-        const { query, folderId, fileId, limit, history } = req.body;
+    const { query, folderId, fileId, limit, history } = req.body ?? {};
+    if (!text(query)) throw new HttpError(400, "Query is required.");
 
-        if (!query) {
-            res.status(400).json({ error: "Query is required." });
-            return;
-        }
-
-        const result = await chatService({
-            query,
-            folderId,
-            fileId,
-            limit: limit ? Number(limit) : undefined,
-            history
-        });
-
-        res.json(result);
-    } catch (err: any) {
-        console.error("❌ Chat Controller Error:", err);
-        res.status(500).json({ error: err?.message || "Failed to generate chat response" });
-    }
+    res.json(await chatService({ query, folderId: text(folderId), fileId: text(fileId), limit: Number(limit) || undefined, history }));
 };

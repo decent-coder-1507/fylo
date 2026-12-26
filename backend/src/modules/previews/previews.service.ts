@@ -1,7 +1,9 @@
 import { createPreview, getPreviewByFileId } from "./previews.repository";
+import { decodeText } from "./decode-text";
 import { previewLane } from "../jobs/job-lane";
-import { PreviewStatus } from "@prisma/client";
+import { PreviewStatus, Prisma } from "@prisma/client";
 import prisma from "../../lib/db/prisma";
+import { HttpError } from "../../lib/http-error";
 import fs from "fs";
 import path from "path";
 import { readStoredFile, withStorage } from "../../lib/telegram/stored-file";
@@ -38,8 +40,21 @@ export const createPreviewJob = async (fileId: string) => {
         status: PreviewStatus.PENDING,
     });
 
-    previewLane.wake();
+    previewLane.jobAdded();
 
+    return preview;
+};
+
+/** Makes a preview that failed or was skipped again, with all its attempts. */
+export const retryPreview = async (fileId: string) => {
+    await prisma.filePreview.updateMany({
+        where: { fileId, status: { in: [PreviewStatus.FAILED, PreviewStatus.SKIPPED] } },
+        data: {
+            status: PreviewStatus.PENDING, attempts: 0, lastAttemptAt: null, startedAt: null, error: null, metadata: Prisma.DbNull,
+        },
+    });
+    const preview = await getOrCreateFilePreview(fileId);
+    previewLane.wake();
     return preview;
 };
 
@@ -55,7 +70,7 @@ export const getOrCreateFilePreview = async (fileId: string) => {
         where: { id: fileId }
     });
     if (!fileRecord) {
-        throw new Error("File not found");
+        throw new HttpError(404, "File not found");
     }
 
     // 2. Fetch the preview record
@@ -121,18 +136,18 @@ export const deletePreviewAssets = async (fileId: string) => {
 export const getLocalPreviewAsset = async (fileId: string, type: "thumbnail" | "preview") => {
     const preview = await getPreviewByFileId(fileId);
     if (!preview) {
-        throw new Error("Preview not found");
+        throw new HttpError(404, "Preview not found");
     }
 
     if (preview.status !== PreviewStatus.COMPLETED) {
-        throw new Error(`Preview is not ready yet (Current status: ${preview.status})`);
+        throw new HttpError(404, `The preview is not ready (status: ${preview.status})`);
     }
 
     const relativePath = type === "thumbnail" ? preview.thumbnailUrl : preview.previewUrl;
     const mimeType = type === "thumbnail" ? preview.thumbnailMimeType : preview.previewMimeType;
 
     if (!relativePath) {
-        throw new Error(`No ${type} URL available for this preview`);
+        throw new HttpError(404, `This file has no ${type} image`);
     }
 
     // If it's a remote URL (e.g. Cloudinary or Cloudflare R2), flag it so controller can redirect
@@ -143,7 +158,7 @@ export const getLocalPreviewAsset = async (fileId: string, type: "thumbnail" | "
     // Resolve physical path on disk for local assets
     const physicalPath = path.join(process.cwd(), relativePath);
     if (!fs.existsSync(physicalPath)) {
-        throw new Error(`${type} file not found on disk`);
+        throw new HttpError(404, `The ${type} image is no longer on disk`);
     }
 
     return {
@@ -222,7 +237,7 @@ export const getTextFileTypeInfo = (mimeType: string | null, fileName: string) =
  * Resolves preview content for text-based files by downloading from Telegram and formatting.
  * 
  * @param fileId - The unique file ID
- * @returns Structured text preview payload
+ * @returns Structured text preview payload, or null for a file that is not a text format
  */
 export const getTextPreviewContent = async (fileId: string) => {
     // 1. Verify file exists
@@ -231,14 +246,12 @@ export const getTextPreviewContent = async (fileId: string) => {
         include: withStorage
     });
     if (!fileRecord) {
-        throw new Error("File not found");
+        throw new HttpError(404, "File not found");
     }
 
     // 2. Identify the file type
     const fileTypeInfo = getTextFileTypeInfo(fileRecord.mimeType, fileRecord.name);
-    if (!fileTypeInfo.isText) {
-        throw new Error("File is not a supported text/code format");
-    }
+    if (!fileTypeInfo.isText) return null;
 
     // 3. Download and decode only as much as the preview shows
     const MAX_PREVIEW_CHARS = 100 * 1024;
@@ -249,7 +262,8 @@ export const getTextPreviewContent = async (fileId: string) => {
         bytesRead += part.length;
         if (bytesRead > MAX_PREVIEW_CHARS * 4) break;
     }
-    let contentStr = Buffer.concat(parts).toString("utf8");
+    let contentStr = decodeText(Buffer.concat(parts));
+    if (contentStr === null) throw new HttpError(415, "The content of this file is not text, so it can only be downloaded");
 
     // 4. Handle truncation (cap at 100KB for previews)
     let isTruncated = false;

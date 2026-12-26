@@ -37,8 +37,6 @@ export async function extractFileContent(
         if (isText && bytesRead >= TEXT_BYTES_NEEDED) break;
     }
 
-    return {
-        supported: true,
-        extraction: await extractor.extract({ fileName, mimeType, buffer: Buffer.concat(parts) }),
-    };
+    const extraction = await extractor.extract({ fileName, mimeType, buffer: Buffer.concat(parts) });
+    return extraction ? { supported: true, extraction } : { supported: false, reason: "The content is not text" };
 }

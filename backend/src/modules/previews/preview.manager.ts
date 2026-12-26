@@ -4,6 +4,7 @@ import { Readable } from "stream";
 import { pipeline } from "stream/promises";
 import prisma from "../../lib/db/prisma";
 import { readStoredFile } from "../../lib/telegram/stored-file";
+import { withTempDir } from "../../lib/temp-files";
 import { PreviewStatus } from "@prisma/client";
 import { globalProcessorRegistry, ProcessorRegistry } from "./processors/registry";
 import {
@@ -110,7 +111,8 @@ export class PreviewManager {
         // Check if another worker is active on this record
         if (previewRecord.status === PreviewStatus.PROCESSING) {
             const startedAt = previewRecord.startedAt;
-            const isStalled = startedAt && (Date.now() - startedAt.getTime() > this.stallTimeoutMs);
+            // Older versions copied unfinished previews without a start time, and nothing is working on those
+            const isStalled = !startedAt || Date.now() - startedAt.getTime() > this.stallTimeoutMs;
             if (!isStalled) {
                 console.log(`[PreviewManager] Preview for file ${fileId} is currently being processed by another worker. Skipping.`);
                 return;
@@ -125,6 +127,7 @@ export class PreviewManager {
                 OR: [
                     { status: PreviewStatus.PENDING },
                     { status: PreviewStatus.FAILED },
+                    { status: PreviewStatus.PROCESSING, startedAt: null },
                     { 
                         status: PreviewStatus.PROCESSING,
                         startedAt: { lt: new Date(Date.now() - this.stallTimeoutMs) }
@@ -146,90 +149,38 @@ export class PreviewManager {
             return;
         }
 
-        let tempFilePath = "";
-        try {
-            // 7. Download file from Telegram to temporary local file
-            console.log(`[PreviewManager] Downloading file ${fileName} from Telegram...`);
-            tempFilePath = await this.downloadTelegramFile(fileRecord);
-            console.log(`[PreviewManager] File downloaded to: ${tempFilePath}`);
-
-            // 8. Execute processor
-            const context = {
-                fileId,
-                fileName,
+        const savedUrls: string[] = [];
+        const save = async ({ buffer, mimeType }: { buffer: Buffer; mimeType: string }, prefix: string, folder: string) => {
+            const url = await globalStorageProvider.upload(buffer, {
+                fileName: `${prefix}_${fileId}_${Date.now()}.${mimeType.split("/")[1]}`,
                 mimeType,
-                size: fileSize,
-                localPath: tempFilePath
-            };
+                folder,
+            });
+            savedUrls.push(url);
+            return { url, size: buffer.length, mimeType };
+        };
 
-            console.log(`[PreviewManager] Processing file with "${processor.name}"...`);
-            const result = await processor.process(context);
+        try {
+            // 7. Download the file from Telegram and execute the processor
+            console.log(`[PreviewManager] Processing ${fileName} with "${processor.name}"...`);
+            const result = await withTempDir(async (dir) => {
+                const localPath = path.join(dir, "source"); // The stored name is user input, so never use it as a path
+                await pipeline(Readable.from(readStoredFile(fileRecord)), fs.createWriteStream(localPath));
+                return processor.process({ fileId, fileName, mimeType, size: fileSize, localPath });
+            });
 
-            // Delete old preview files if they existed to prevent orphaned files in storage
-            if (previewRecord) {
-                if (previewRecord.thumbnailUrl) {
-                    try {
-                        await globalStorageProvider.delete(previewRecord.thumbnailUrl);
-                    } catch (delErr) {
-                        console.error(`[PreviewManager] Failed to delete old thumbnail: ${previewRecord.thumbnailUrl}`, delErr);
-                    }
-                }
-                if (previewRecord.previewUrl) {
-                    try {
-                        await globalStorageProvider.delete(previewRecord.previewUrl);
-                    } catch (delErr) {
-                        console.error(`[PreviewManager] Failed to delete old preview: ${previewRecord.previewUrl}`, delErr);
-                    }
-                }
-            }
+            // 8. Save generated assets (Thumbnail & Preview) to configured storage provider
+            const thumbnail = result.thumbnail && await save(result.thumbnail, "thumb", "thumbnails");
+            const preview = result.preview && await save(result.preview, "prev", "previews");
 
-            // 9. Save generated assets (Thumbnail & Preview) to configured storage provider
-            const savedAssets: {
-                thumbnailUrl?: string;
-                thumbnailSize?: number;
-                thumbnailMimeType?: string;
-                previewUrl?: string;
-                previewSize?: number;
-                previewMimeType?: string;
-            } = {};
-
-            const timestamp = Date.now();
-
-            if (result.thumbnail) {
-                const thumbExt = result.thumbnail.mimeType.split("/")[1] || "jpg";
-                const thumbFileName = `thumb_${fileId}_${timestamp}.${thumbExt}`;
-                
-                console.log(`[PreviewManager] Uploading thumbnail to storage...`);
-                const uploadUrl = await globalStorageProvider.upload(result.thumbnail.buffer, {
-                    fileName: thumbFileName,
-                    mimeType: result.thumbnail.mimeType,
-                    folder: "thumbnails"
-                });
-                
-                savedAssets.thumbnailUrl = uploadUrl;
-                savedAssets.thumbnailSize = result.thumbnail.buffer.length;
-                savedAssets.thumbnailMimeType = result.thumbnail.mimeType;
-            }
-
-            if (result.preview) {
-                const prevExt = result.preview.mimeType.split("/")[1] || "bin";
-                const prevFileName = `prev_${fileId}_${timestamp}.${prevExt}`;
-                
-                console.log(`[PreviewManager] Uploading preview to storage...`);
-                const uploadUrl = await globalStorageProvider.upload(result.preview.buffer, {
-                    fileName: prevFileName,
-                    mimeType: result.preview.mimeType,
-                    folder: "previews"
-                });
-                
-                savedAssets.previewUrl = uploadUrl;
-                savedAssets.previewSize = result.preview.buffer.length;
-                savedAssets.previewMimeType = result.preview.mimeType;
-            }
-
-            // 10. Update database status to COMPLETED
+            // 9. Update database status to COMPLETED
             await markSuccess(fileId, {
-                ...savedAssets,
+                thumbnailUrl: thumbnail?.url,
+                thumbnailSize: thumbnail?.size,
+                thumbnailMimeType: thumbnail?.mimeType,
+                previewUrl: preview?.url,
+                previewSize: preview?.size,
+                previewMimeType: preview?.mimeType,
                 metadata: result.metadata,
             });
             console.log(`[PreviewManager] Preview successfully completed for file: ${fileName}`);
@@ -237,33 +188,19 @@ export class PreviewManager {
         } catch (error: any) {
             console.error(`[PreviewManager] Processing error for file ${fileName}:`, error);
 
-            const errorMessage = error?.message || String(error);
+            // Nothing points at these now, for example because the file was deleted in the meantime
+            for (const url of savedUrls) {
+                await globalStorageProvider.delete(url).catch((error) => console.error(`⚠️ Could not delete the preview image ${url}:`, error));
+            }
 
-            // Check if attempts hit limit to transition to FAILED permanently
-            if (previewRecord.attempts + 1 >= previewRecord.maxAttempts) {
-                await markFailed(fileId, `Failed after max attempts. Last error: ${errorMessage}`);
-                console.log(`[PreviewManager] File ${fileId} marked as FAILED permanently.`);
-            } else {
-                // Return status to PENDING so the background worker can try again
-                await prisma.filePreview.update({
-                    where: { fileId },
-                    data: { status: PreviewStatus.PENDING, error: errorMessage }
-                });
-            }
-        } finally {
-            // 11. Clean up temporary downloaded original file
-            if (tempFilePath && fs.existsSync(tempFilePath)) {
-                try {
-                    await fs.promises.unlink(tempFilePath);
-                    const parentDir = path.dirname(tempFilePath);
-                    // Remove temp subdirectories if generated
-                    if (parentDir.includes("uploads") && parentDir !== path.join(process.cwd(), "uploads")) {
-                        await fs.promises.rmdir(parentDir);
-                    }
-                } catch (cleanupErr) {
-                    console.error(`[PreviewManager] Failed to clean up temp file: ${tempFilePath}`, cleanupErr);
-                }
-            }
+            const errorMessage = error?.message || String(error);
+            const isLastAttempt = previewRecord.attempts + 1 >= previewRecord.maxAttempts;
+            await prisma.filePreview.updateMany({
+                where: { fileId },
+                data: isLastAttempt
+                    ? { status: PreviewStatus.FAILED, error: `Failed after max attempts. Last error: ${errorMessage}` }
+                    : { status: PreviewStatus.PENDING, error: errorMessage },
+            });
         }
     }
 
@@ -294,28 +231,6 @@ export class PreviewManager {
                 ...(metadata && { metadata })
             });
         }
-    }
-
-    /**
-     * Downloads file content from Telegram and writes it to a temporary file.
-     * 
-     * @param fileRecord - The file database record
-     * @returns Promise<string> - Path to the local temporary file
-     */
-    private async downloadTelegramFile(fileRecord: any): Promise<string> {
-        // Generate isolated subdirectory under uploads to avoid collision
-        const tempSubdir = path.join(process.cwd(), "uploads", `temp_${fileRecord.id}_${Date.now()}`);
-        if (!fs.existsSync(tempSubdir)) {
-            fs.mkdirSync(tempSubdir, { recursive: true });
-        }
-        
-        // The stored name is user input and may contain path segments, so never use it as a path
-        const tempFilePath = path.join(tempSubdir, `source${path.extname(fileRecord.name)}`);
-
-        console.log(`[PreviewManager] Downloading file ${fileRecord.id} from Telegram`);
-        await pipeline(Readable.from(readStoredFile(fileRecord)), fs.createWriteStream(tempFilePath));
-
-        return tempFilePath;
     }
 }
 

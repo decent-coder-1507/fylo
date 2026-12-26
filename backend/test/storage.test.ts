@@ -6,6 +6,7 @@ import { largeFile, messageCount, newFolder, read, upload } from "./helpers.ts";
 
 const { deleteFileService } = await import("../src/modules/files/files.service.ts");
 const { globalPreviewManager } = await import("../src/modules/previews/preview.manager.ts");
+const { globalProcessorRegistry } = await import("../src/modules/previews/processors/registry.ts");
 
 test("text files keep their name and bytes", async () => {
     const text = Buffer.from("# Notes\n" + "Some text that compresses well. ".repeat(100));
@@ -117,10 +118,14 @@ test("deleting a broken record leaves a message that isn't the file's", async ()
     assert.ok(channel.has(file.telegramMessageId));
 });
 
-test("a file name can't make the preview worker write outside its folder", async () => {
-    tg.set("me", new Map([[999, Buffer.from("x")]]));
-    const written = await (globalPreviewManager as any).downloadTelegramFile({
-        id: "id", name: "../../../escaped.pdf", telegramMessageId: 999,
+test("a file name can't make the preview worker write outside its folder", async (t) => {
+    const file = await upload("photo.png", Buffer.from("x"));
+    db.file.find((f) => f.id === file.id).name = "../../../escaped.png";
+    let localPath = "";
+    t.mock.method(globalProcessorRegistry.getProcessor("image/png", "photo.png")!, "process", async (context: any) => {
+        localPath = context.localPath;
+        return {};
     });
-    assert.ok(path.resolve(written).startsWith(path.resolve("uploads") + path.sep));
+    await globalPreviewManager.processFilePreview(file.id);
+    assert.ok(localPath.startsWith(path.resolve("uploads") + path.sep), localPath);
 });
