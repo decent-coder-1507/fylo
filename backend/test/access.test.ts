@@ -28,7 +28,7 @@ const protectedRoutes = [
     ["POST", "/files/upload"], ["POST", "/uploads"], ["POST", "/uploads/sessions"], ["GET", "/uploads/sessions"],
     ["GET", "/folders"], ["POST", "/folders"], ["DELETE", "/folders/1"],
     ["GET", "/artifacts/projects"], ["GET", "/artifacts/tags"], ["POST", "/ai/mock-process"], ["POST", "/chat"],
-    ["POST", "/share"],
+    ["POST", "/share"], ["GET", "/share"], ["DELETE", "/share/1"],
 ];
 
 for (const [method, path] of protectedRoutes) {

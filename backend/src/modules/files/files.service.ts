@@ -2,16 +2,20 @@ import { Response } from "express";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
 import prisma from "../../lib/db/prisma";
+import { HttpError } from "../../lib/http-error";
+import { withFolderLock } from "../../lib/lock";
+import { client } from "../../lib/telegram/client";
+import { withStallLimit, withTelegramRetries } from "../../lib/telegram/requests";
+import { findOwnMessages, readStoredFile, storedParts, StoredFile, telegramPeer, withStorage } from "../../lib/telegram/stored-file";
+import { findFolder } from "../folders/folders.repository";
+import { deletePreviewAssets } from "../previews/previews.service";
 import { findFiles } from "./files.repository";
 import { ListFilesQuery } from "./files.types";
-import { aiConfig, findSimilarFiles, globalAiService, VectorMatch } from "../ai";
-import { client } from "../../lib/telegram/client";
-import { findOwnMessages, readStoredFile, storedParts, StoredFile, telegramPeer, withStorage } from "../../lib/telegram/stored-file";
 
 const getStoredFile = async (fileId: string) => {
     const file = await prisma.file.findUnique({ where: { id: fileId }, include: withStorage });
     if (!file) {
-        throw new Error("File not found in database");
+        throw new HttpError(404, "File not found");
     }
     return file;
 };
@@ -43,20 +47,6 @@ export const streamFileService = async (fileId: string, res: Response, options?:
     })()), res);
 };
 
-export const downloadFileService = async (fileId: string) => {
-    const file = await getStoredFile(fileId);
-    const parts: Buffer[] = [];
-    for await (const part of readStoredFile(file)) {
-        parts.push(part);
-    }
-
-    return {
-        buffer: Buffer.concat(parts),
-        name: file.name,
-        mimeType: file.mimeType || "application/octet-stream",
-    };
-};
-
 export const getFileService = async (fileId: string) => {
     return prisma.file.findUnique({
         where: { id: fileId },
@@ -65,27 +55,9 @@ export const getFileService = async (fileId: string) => {
 };
 
 export const listFilesService = async (query: ListFilesQuery) => {
-    let resolvedQuery = { ...query };
-    if (query.folderId) {
-        const folder = await prisma.folder.findUnique({
-            where: { id: query.folderId }
-        });
-
-        if (!folder) {
-            try {
-                const numericFolderId = BigInt(query.folderId);
-                const folderByTg = await prisma.folder.findUnique({
-                    where: { telegramId: numericFolderId }
-                });
-                if (folderByTg) {
-                    resolvedQuery.folderId = folderByTg.id;
-                }
-            } catch (err) {
-                // Ignore if not a valid BigInt string
-            }
-        }
-    }
-    return await findFiles(resolvedQuery);
+    if (!query.folderId) return findFiles(query);
+    const folder = await findFolder(query.folderId);
+    return findFiles({ ...query, folderId: folder?.id ?? query.folderId });
 };
 
 /**
@@ -107,166 +79,21 @@ export const deleteUnsharedMessages = async (file: StoredFile & { id: string; fo
     });
     const stillNeeded = new Set(sharing.flatMap(f => [f.telegramMessageId, ...f.chunks.map(c => c.telegramMessageId)]));
 
-    try {
-        const messageIds = (await findOwnMessages(file)).filter(id => !stillNeeded.has(id));
-        if (messageIds.length > 0) {
-            await client.deleteMessages(telegramPeer(file.folder), messageIds, { revoke: true });
-        }
-        console.log(`Successfully deleted ${messageIds.length} message(s) from Telegram for file: ${file.name}`);
-    } catch (err) {
-        console.warn(`⚠️ Failed to delete Telegram messages:`, err);
+    const messageIds = (await findOwnMessages(file)).filter((id) => !stillNeeded.has(id));
+    if (messageIds.length > 0) {
+        await withTelegramRetries(() => withStallLimit(() => client.deleteMessages(telegramPeer(file.folder), messageIds, { revoke: true })));
     }
 };
 
+/**
+ * Deletes a file and the messages only it uses. If Telegram can't be reached the file stays, because without
+ * its record nothing would know which messages to remove later.
+ */
 export const deleteFileService = async (fileId: string) => {
-    const fileRecord = await getStoredFile(fileId);
-    await deleteUnsharedMessages(fileRecord);
-
-    await prisma.file.delete({
-        where: { id: fileId }
+    const { folderId } = await getStoredFile(fileId);
+    await withFolderLock(folderId, async () => {
+        await deleteUnsharedMessages(await getStoredFile(fileId));
+        await deletePreviewAssets(fileId);
+        await prisma.file.delete({ where: { id: fileId } });
     });
-
-    return { success: true };
-};
-
-export interface SearchFilesQuery {
-    query: string;
-    mode?: "semantic" | "keyword" | "hybrid";
-    folderId?: string;
-    limit?: number;
-    minScore?: number;
-}
-
-export interface SearchFilesResponse {
-    files: any[];
-    mode: "semantic" | "keyword" | "hybrid";
-    count: number;
-}
-
-export const searchFilesService = async (params: SearchFilesQuery): Promise<SearchFilesResponse> => {
-    const { query, folderId, limit = 10, minScore = 0.2 } = params;
-    // Without AI there is nothing to compare meanings with, so match names and tags instead
-    const mode = aiConfig.geminiApiKey ? params.mode ?? "semantic" : "keyword";
-
-    if (!query || query.trim() === "") {
-        return { files: [], mode: mode as any, count: 0 };
-    }
-
-    let semanticResults: VectorMatch[] = [];
-
-    // 1. Vector Search (Semantic)
-    if (mode === "semantic" || mode === "hybrid") {
-        try {
-            console.log(`🔍 [SearchService] Generating query embedding for: "${query}"`);
-            const embeddingResponse = await globalAiService.embed({ text: query });
-            const queryVector = embeddingResponse.values;
-
-            semanticResults = await findSimilarFiles(queryVector, { limit: limit * 2, folderId });
-        } catch (err) {
-            console.error("⚠️ [SearchService] Vector search failed:", err);
-            if (mode === "semantic") {
-                console.log("🔄 [SearchService] Falling back to keyword search due to vector error.");
-                return searchFilesService({ ...params, mode: "keyword" });
-            }
-        }
-    }
-
-    // 2. Keyword Search
-    let keywordResults: any[] = [];
-    if (mode === "keyword" || mode === "hybrid") {
-        const listQueryResults = await findFiles({
-            search: query,
-            folderId,
-            limit: limit * 2,
-        });
-        keywordResults = listQueryResults.files;
-    }
-
-    // 3. Merging & Ranking (Supports future Hybrid search)
-    let finalFilesWithScores: Array<{ file: any; score: number }> = [];
-
-    if (mode === "semantic") {
-        const fileIds = semanticResults.map(r => r.fileId);
-        const files = await prisma.file.findMany({
-            where: { id: { in: fileIds } },
-            include: { folder: true, aiProcessing: true }
-        });
-
-        const queryTerms = query.toLowerCase().split(/\s+/).filter(Boolean);
-        finalFilesWithScores = files.map(file => {
-            const vectorResult = semanticResults.find(r => r.fileId === file.id);
-            let score = vectorResult?.score ?? 0;
-
-            if (file.name.toLowerCase() === query.toLowerCase()) {
-                score += 0.20;
-            } else {
-                const nameLower = file.name.toLowerCase();
-                let matches = 0;
-                for (const term of queryTerms) {
-                    if (nameLower.includes(term)) matches++;
-                }
-                if (matches > 0) {
-                    score += 0.05 * (matches / queryTerms.length);
-                }
-            }
-
-            const tagsLower = file.tags.map(t => t.toLowerCase());
-            for (const term of queryTerms) {
-                if (tagsLower.includes(term)) {
-                    score += 0.05;
-                }
-            }
-
-            return {
-                file,
-                score: Math.min(score, 1.0)
-            };
-        }).filter(r => r.score >= minScore);
-
-        finalFilesWithScores.sort((a, b) => b.score - a.score);
-    } else if (mode === "keyword") {
-        finalFilesWithScores = keywordResults.map(file => ({
-            file,
-            score: 1.0
-        }));
-    } else if (mode === "hybrid") {
-        const fileMap = new Map<string, { file: any; score: number }>();
-
-        keywordResults.forEach((file, index) => {
-            const keywordScore = 1 / (index + 1);
-            fileMap.set(file.id, { file, score: keywordScore * 0.5 });
-        });
-
-        const semanticIds = semanticResults.map(r => r.fileId);
-        const semanticFiles = await prisma.file.findMany({
-            where: { id: { in: semanticIds } },
-            include: { folder: true, aiProcessing: true }
-        });
-
-        semanticFiles.forEach(file => {
-            const vectorResult = semanticResults.find(r => r.fileId === file.id);
-            const vectorScore = vectorResult?.score ?? 0;
-            
-            const existing = fileMap.get(file.id);
-            if (existing) {
-                existing.score = existing.score + (vectorScore * 0.5);
-            } else {
-                fileMap.set(file.id, { file, score: vectorScore * 0.5 });
-            }
-        });
-
-        finalFilesWithScores = Array.from(fileMap.values()).filter(r => r.score >= minScore);
-        finalFilesWithScores.sort((a, b) => b.score - a.score);
-    }
-
-    const paginatedResults = finalFilesWithScores.slice(0, limit);
-
-    return {
-        files: paginatedResults.map(r => ({
-            ...r.file,
-            searchScore: r.score
-        })),
-        mode,
-        count: paginatedResults.length
-    };
 };

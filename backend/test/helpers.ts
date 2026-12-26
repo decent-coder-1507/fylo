@@ -3,8 +3,9 @@ import path from "node:path";
 import { install, tg } from "./fakes.ts";
 
 await install();
-const { globalUploadOrchestrator } = await import("../src/modules/uploads/uploads.orchestrator.ts");
-const { downloadFileService } = await import("../src/modules/files/files.service.ts");
+const { uploadFile } = await import("../src/modules/uploads/uploads.service.ts");
+const { readStoredFile, withStorage } = await import("../src/lib/telegram/stored-file.ts");
+const prisma = (globalThis as any).prismaGlobal;
 const { createFolderService } = await import("../src/modules/folders/folders.service.ts");
 
 let uploads = 0;
@@ -15,13 +16,16 @@ export const upload = async (name: string, data: Buffer, folderId?: string) => {
     fs.mkdirSync(dir, { recursive: true });
     const filePath = path.join(dir, path.basename(name));
     fs.writeFileSync(filePath, data);
-    const { file } = await globalUploadOrchestrator.orchestrate({
-        filePath, originalName: name, mimeType: "application/octet-stream", size: data.length, folderId,
-    } as any);
+    const { file } = await uploadFile({ filePath, originalName: name, mimeType: "application/octet-stream", folderId });
     return file as any;
 };
 
-export const read = async (id: string) => (await downloadFileService(id)).buffer;
+export const read = async (id: string) => {
+    const parts: Buffer[] = [];
+    const file = await prisma.file.findUnique({ where: { id }, include: withStorage });
+    for await (const part of readStoredFile(file)) parts.push(part);
+    return Buffer.concat(parts);
+};
 export const newFolder = (name: string) => createFolderService(name) as Promise<any>;
 export const messageCount = () => [...tg.values()].reduce((total, channel) => total + channel.size, 0);
 

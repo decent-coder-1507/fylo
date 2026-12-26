@@ -146,6 +146,6 @@ test("a .gz file the user made is left alone", async () => {
 });
 
 test("repairs leave no temporary files behind", () => {
-    const left = fs.existsSync("uploads") ? fs.readdirSync("uploads").filter((name) => name.startsWith("repair_")) : [];
+    const left = fs.existsSync("uploads/tmp") ? fs.readdirSync("uploads/tmp") : [];
     assert.deepEqual(left, []);
 });

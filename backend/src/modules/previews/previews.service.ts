@@ -5,6 +5,7 @@ import prisma from "../../lib/db/prisma";
 import fs from "fs";
 import path from "path";
 import { readStoredFile, withStorage } from "../../lib/telegram/stored-file";
+import { globalStorageProvider } from "../storage/storage.factory";
 
 /**
  * Creates and registers a new preview job in the database.
@@ -86,6 +87,28 @@ export const getOrCreateFilePreview = async (fileId: string) => {
     }
 
     return preview;
+};
+
+/**
+ * Removes a file's thumbnail and preview image, except those another file still uses. Call it before the file's
+ * record is deleted. The preview goes back to waiting, so it is made again if the file stays after all.
+ */
+export const deletePreviewAssets = async (fileId: string) => {
+    const preview = await getPreviewByFileId(fileId);
+    const urls = [preview?.thumbnailUrl, preview?.previewUrl].filter((url) => typeof url === "string");
+    if (urls.length === 0) return;
+
+    // First, so that when copies are deleted one after another, the last one finds the images unused
+    await prisma.filePreview.updateMany({
+        where: { fileId },
+        data: { status: PreviewStatus.PENDING, attempts: 0, lastAttemptAt: null, thumbnailUrl: null, previewUrl: null },
+    });
+    for (const url of urls) {
+        const users = await prisma.filePreview.count({ where: { OR: [{ thumbnailUrl: url }, { previewUrl: url }] } });
+        if (users > 0) continue;
+        // Previews are extras, so storage trouble must not keep a file from being deleted
+        await globalStorageProvider.delete(url).catch((error) => console.error(`⚠️ Could not delete the preview image ${url}:`, error));
+    }
 };
 
 /**

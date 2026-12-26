@@ -99,9 +99,9 @@ let nextChan = 1000;
 export async function install() {
   const { client } = await import(B + "lib/telegram/client.ts") as any;
   client.sendFile = async (t: any, o: any) => {
-    let data: Buffer = fs.readFileSync(o.file);
+    let data: Buffer = Buffer.from(o.file.buffer);
     if (data.length === 0) throw new Error("FILE_PARTS_INVALID");
-    const asPhoto = !o.forceDocument && /\.(png|jpe?g)$/i.test(o.file);
+    const asPhoto = !o.forceDocument && /\.(png|jpe?g)$/i.test(o.file.name);
     if (asPhoto) data = Buffer.concat([Buffer.from("re-encoded"), data.subarray(0, data.length / 2)]);
     const b = box(chan(t)); const id = Math.max(0, ...b.keys()) + 1; b.set(id, data);
     if (asPhoto) photos.add(data);

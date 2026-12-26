@@ -1,21 +1,18 @@
 export interface ListFilesQuery {
     page?: number;
     limit?: number;
-
     folderId?: string;
-
+    /** Looks in the name, project, commit, branch and tags. */
     search?: string;
-
-    // Developer Artifact Filters
     projectName?: string;
     projectVersion?: string;
     commitHash?: string;
     branchName?: string;
     buildEnv?: string;
-    tags?: string | string[];
+    /** Separated by commas. A file with any of them matches. */
+    tags?: string;
     uploaderName?: string;
     uploaderEmail?: string;
-
-    sortBy?: "createdAt" | "created_at" | "name" | "size" | "projectName" | "projectVersion";
-    sortOrder?: "asc" | "desc";
+    sortBy?: string;
+    sortOrder?: string;
 }

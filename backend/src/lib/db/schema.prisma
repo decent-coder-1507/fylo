@@ -38,7 +38,7 @@ model File {
   uploadedBy String?
 
   folderId String?
-  folder   Folder? @relation(fields: [folderId], references: [id])
+  folder   Folder? @relation(fields: [folderId], references: [id], onDelete: Cascade)
 
   isChunked   Boolean @default(false)
   totalChunks Int     @default(0)
@@ -64,6 +64,11 @@ model File {
   uploadSession UploadSession?
 
   @@index([name])
+  @@index([createdAt])
+  @@index([folderId, createdAt])
+  @@index([folderId, checksum])
+  @@index([folderId, telegramMessageId])
+  @@index([projectName, createdAt])
 }
 
 model ShareLink {
@@ -79,7 +84,7 @@ model ShareLink {
 
   createdAt DateTime @default(now())
 
-  @@index([token])
+  @@index([fileId])
 }
 
 model FileChunk {
@@ -96,6 +101,7 @@ model FileChunk {
   createdAt DateTime @default(now())
 
   @@unique([fileId, chunkIndex])
+  @@index([telegramMessageId])
 }
 
 model FilePreview {

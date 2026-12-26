@@ -1,4 +1,4 @@
-import crypto, { randomUUID } from "crypto";
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { Readable } from "stream";
@@ -6,15 +6,16 @@ import { pipeline } from "stream/promises";
 import zlib from "zlib";
 import { createBLAKE3 } from "hash-wasm";
 import prisma from "../../lib/db/prisma";
+import { HttpError } from "../../lib/http-error";
+import { withFolderLock } from "../../lib/lock";
+import { withTempDir } from "../../lib/temp-files";
 import {
-    fetchMessages, findProblem, readStoredFile, storedParts, StoredFileError, telegramPeer, withStorage,
+    fetchMessages, findProblem, readStoredFile, storedParts, StoredFileError, withStorage,
 } from "../../lib/telegram/stored-file";
 import { scheduleAiProcessing } from "../ai-processing/ai-processing.service";
-import { createPreviewJob } from "../previews/previews.service";
-import { globalChecksumService } from "../uploads/checksum.service";
-import { TelegramUploadProvider } from "../uploads/providers/telegram.provider";
-import { globalRetryEngine } from "../uploads/retry.engine";
-import { extractChunkSlice } from "../uploads/strategies/upload.strategy";
+import { createPreviewJob, deletePreviewAssets } from "../previews/previews.service";
+import { blake3File } from "../uploads/checksums";
+import { StoredLocation, storeFile } from "../uploads/store-file";
 import { deleteUnsharedMessages } from "./files.service";
 
 export interface FileCheck {
@@ -29,9 +30,6 @@ export interface FileCheck {
     status: "ok" | "unverified" | "compressed" | "missing" | "damaged";
     detail?: string;
 }
-
-const PART_SIZE = 10 * 1024 * 1024;
-const storage = new TelegramUploadProvider();
 
 const loadFiles = (where: object) =>
     prisma.file.findMany({ where, include: { ...withStorage, uploadSession: true } });
@@ -111,44 +109,10 @@ export async function checkFiles(ids: string[], deep = false): Promise<FileCheck
     return results;
 }
 
-/** Uploads a local file as new messages and returns where it went. */
-async function storeFile(folder: LoadedFile["folder"], filePath: string, size: number) {
-    const upload = async (source: string) =>
-        (await globalRetryEngine.executeWithRetry("repair", () => storage.upload(telegramPeer(folder), source))).telegramMessageId;
-
-    if (size <= PART_SIZE) {
-        return { telegramMessageId: await upload(filePath), isChunked: false, totalChunks: 1, chunks: [] };
-    }
-
-    const chunks: { chunkIndex: number; telegramMessageId: number; size: number }[] = [];
-    for (let offset = 0; offset < size; offset += PART_SIZE) {
-        const chunkIndex = chunks.length;
-        const partSize = Math.min(PART_SIZE, size - offset);
-        const partPath = `${filePath}.part${chunkIndex}`;
-        await extractChunkSlice(filePath, offset, partSize, partPath);
-        chunks.push({ chunkIndex, telegramMessageId: await upload(partPath), size: partSize });
-        await fs.promises.rm(partPath);
-    }
-    return { telegramMessageId: chunks[0].telegramMessageId, isChunked: true, totalChunks: chunks.length, chunks };
-}
-
-/** Runs a task with a private folder that is removed afterwards. */
-async function withTempDir<T>(task: (dir: string) => Promise<T>): Promise<T> {
-    const dir = path.join(process.cwd(), "uploads", `repair_${randomUUID()}`);
-    await fs.promises.mkdir(dir, { recursive: true });
-    try {
-        return await task(dir);
-    } finally {
-        await fs.promises.rm(dir, { recursive: true, force: true });
-    }
-}
-
-const safeName = (name: string) =>
-    path.basename(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/^\.+$/, "") || "file";
-
 /** Points a record at new messages, and makes its preview and AI summary again from the new content. */
-async function pointAt(file: LoadedFile, stored: Awaited<ReturnType<typeof storeFile>>, changes: object = {}, plan?: object) {
+async function pointAt(file: LoadedFile, stored: StoredLocation, changes: object = {}, plan?: object) {
     const { chunks, ...location } = stored;
+    await deletePreviewAssets(file.id);
     await prisma.$transaction([
         prisma.fileChunk.deleteMany({ where: { fileId: file.id } }),
         prisma.file.update({ where: { id: file.id }, data: { ...location, ...changes, chunks: { create: chunks } } }),
@@ -174,13 +138,19 @@ async function copyFromIntactFile(file: LoadedFile): Promise<boolean> {
 
         if (copy.folderId === file.folderId) {
             const { telegramMessageId, isChunked, totalChunks } = copy;
-            const chunks = copy.chunks.map(({ chunkIndex, telegramMessageId, size }) => ({ chunkIndex, telegramMessageId, size: size! }));
-            await pointAt(file, { telegramMessageId, isChunked, totalChunks, chunks });
+            const chunks = copy.chunks.map(({ chunkIndex, telegramMessageId, size }) => ({ chunkIndex, telegramMessageId, size }));
+            const shared = await withFolderLock(copy.folderId, async () => {
+                // It may have been deleted, along with its messages, while it was being checked
+                if (!(await prisma.file.findUnique({ where: { id: copy.id } }))) return false;
+                await pointAt(file, { telegramMessageId, isChunked, totalChunks, chunks });
+                return true;
+            });
+            if (!shared) continue;
         } else {
             await withTempDir(async (dir) => {
-                const local = path.join(dir, safeName(file.name));
+                const local = path.join(dir, "content");
                 await pipeline(Readable.from(readStoredFile(copy)), fs.createWriteStream(local));
-                await pointAt(file, await storeFile(file.folder, local, copy.size!));
+                await pointAt(file, await storeFile(file.folder, file.name, local, copy.size!));
             });
         }
         return true;
@@ -192,18 +162,18 @@ async function copyFromIntactFile(file: LoadedFile): Promise<boolean> {
 async function unpack(file: LoadedFile) {
     const original = originalOf(file)!;
     await withTempDir(async (dir) => {
-        const local = path.join(dir, safeName(original.name));
+        const local = path.join(dir, "content");
         await pipeline(Readable.from(readStoredFile(file)), zlib.createGunzip(), fs.createWriteStream(local));
 
         const { size } = await fs.promises.stat(local);
-        const checksum = await globalChecksumService.generateBlake3(local);
+        const checksum = await blake3File(local);
         if (size !== original.size || (original.checksum && checksum !== original.checksum)) {
             throw new StoredFileError(`Unpacking "${file.name}" did not give back the original file, so it was left as it is`);
         }
 
         await pointAt(
             file,
-            await storeFile(file.folder, local, size),
+            await storeFile(file.folder, original.name, local, size),
             { name: original.name, size, mimeType: original.mimeType ?? null, checksum },
             {
                 ...(file.uploadSession!.plan as object),
@@ -214,7 +184,8 @@ async function unpack(file: LoadedFile) {
         );
     });
     // The new copy is in place. The .gz was verified as this file's own content, so it can go.
-    await deleteUnsharedMessages(file);
+    await withFolderLock(file.folderId, () => deleteUnsharedMessages(file))
+        .catch((error) => console.warn(`⚠️ The old copy of "${original.name}" is left over in Telegram:`, error));
 }
 
 /**
@@ -226,7 +197,7 @@ export async function repairFile(id: string): Promise<FileCheck & { repaired: bo
     const check = async () => (await checkFiles([id], true))[0];
 
     let file = await load();
-    if (!file) throw new Error("File not found in database");
+    if (!file) throw new HttpError(404, "File not found");
 
     let result = await check();
     let repaired = false;

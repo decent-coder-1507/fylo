@@ -3,68 +3,66 @@ import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
 
-const prismaClientSingleton = () => {
-    const isDev = process.env.NODE_ENV !== "production";
+const MAX_ATTEMPTS = 3;
 
-    const pool = new pg.Pool({
-        connectionString: process.env.DATABASE_URL,
-        max: isDev ? 3 : 10, // Limit connections in dev to prevent pool exhaustion (especially with watch restarts)
-        idleTimeoutMillis: 10000, // Close idle connections after 10 seconds to avoid silent drops by pooler/load balancer
-        connectionTimeoutMillis: 30000, // Return an error after 30 seconds if connection fails to establish
-        keepAlive: true, // Enable TCP keep-alive
-    });
+const isConnectionError = (error: any) =>
+    ["P1001", "P2024", "ECONNRESET", "ECONNREFUSED"].includes(error?.code) ||
+    /Can't reach database server|Connection terminated|timeout exceeded|Connection reset/i.test(error?.message ?? "");
 
-    // Prevent unhandled exceptions from background connection issues on idle clients
-    pool.on("error", (err) => {
-        console.error("⚠️ Unexpected error on idle database client:", err);
-    });
-
-    const adapter = new PrismaPg(pool);
-    const client = new PrismaClient({ adapter });
-
-    // Extend the client with automatic retries for transient connection errors
-    return client.$extends({
-        query: {
-            async $allOperations({ operation, args, query }) {
-                const maxRetries = 3;
-                let attempt = 0;
-                while (true) {
-                    try {
-                        return await query(args);
-                    } catch (error: any) {
-                        attempt++;
-                        const isTransient =
-                            error.code === "P1001" || // Can't reach database server
-                            error.code === "P2024" || // Connection timeout
-                            error.message?.includes("Can't reach database server") ||
-                            error.message?.includes("Connection terminated") ||
-                            error.message?.includes("timeout exceeded") ||
-                            error.message?.includes("Connection reset") ||
-                            error.message?.includes("Connection terminated unexpectedly");
-
-                        if (attempt >= maxRetries || !isTransient) {
-                            throw error;
-                        }
-
-                        console.warn(
-                            `⚠️ Database query failed (attempt ${attempt}/${maxRetries}) due to a transient connection issue. Retrying in ${100 * attempt}ms... Error: ${error.message || error}`
-                        );
-                        await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
-                    }
-                }
-            }
+async function withRetries<T>(work: () => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await work();
+        } catch (error: any) {
+            if (attempt >= MAX_ATTEMPTS || !isConnectionError(error)) throw error;
+            console.warn(`⚠️ Lost the database connection (attempt ${attempt} of ${MAX_ATTEMPTS}): ${error.message}`);
+            await new Promise((resolve) => setTimeout(resolve, 200 * attempt));
         }
-    });
+    }
 }
+
+/** Opening a connection can always be repeated, because nothing has run on it yet. */
+class RetryingPool extends pg.Pool {
+    // pg calls this both ways: with a callback, and for a promise
+    connect(callback?: any): any {
+        const connection = withRetries(() => super.connect());
+        if (!callback) return connection;
+        connection.then((client) => callback(undefined, client, client.release), (error) => callback(error, undefined, () => {}));
+    }
+}
+
+const createPrismaClient = () => {
+    const pool = new RetryingPool({
+        connectionString: process.env.DATABASE_URL,
+        max: 10,
+        idleTimeoutMillis: 10_000, // Close idle connections before a load balancer drops them silently
+        connectionTimeoutMillis: 15_000,
+        keepAlive: true,
+    });
+
+    // Without a listener, losing an idle connection would stop the process
+    pool.on("error", (error) => console.error("⚠️ Unexpected error on an idle database connection:", error));
+
+    return new PrismaClient({ adapter: new PrismaPg(pool) }).$extends({
+        query: {
+            /**
+             * A write may have been done before the connection was lost, and one statement of a transaction repeated
+             * on its own runs outside it. So only reads that stand alone are repeated.
+             */
+            $allOperations({ operation, args, query, ...rest }) {
+                const inTransaction = Boolean((rest as any).__internalParams?.transaction);
+                const isRead = /^(find|count|aggregate|groupBy)/.test(operation);
+                return isRead && !inTransaction ? withRetries(() => query(args)) : query(args);
+            },
+        },
+    });
+};
 
 declare global {
-    var prismaGlobal: undefined | ReturnType<typeof prismaClientSingleton>;
+    var prismaGlobal: undefined | ReturnType<typeof createPrismaClient>;
 }
 
-const prisma = globalThis.prismaGlobal ?? prismaClientSingleton();
+const prisma = globalThis.prismaGlobal ?? createPrismaClient();
+globalThis.prismaGlobal = prisma;
 
 export default prisma;
-
-if (process.env.NODE_ENV !== "production") {
-    globalThis.prismaGlobal = prisma;
-}

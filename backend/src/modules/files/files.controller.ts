@@ -1,32 +1,17 @@
 import { Request, Response } from "express";
-import { listFilesService, getFileService, streamFileService, deleteFileService, searchFilesService } from "./files.service";
+import { HttpError } from "../../lib/http-error";
+import { searchFilesService } from "../search/search.service";
 import { checkFiles, repairFile } from "./files.integrity";
-
+import { deleteFileService, getFileService, listFilesService, streamFileService } from "./files.service";
 
 export const downloadFileController = async (req: Request, res: Response) => {
-    try {
-        const { id } = req.params;
-        const inline = req.query.inline === "true";
-        await streamFileService(id as string, res, { inline });
-    } catch (error: any) {
-        console.log("❌ Download Error:", error);
-        if (!res.headersSent) {
-            res.status(500).json({ error: error?.message || "Failed to download file" });
-        }
-    }
-}
+    await streamFileService(req.params.id as string, res, { inline: req.query.inline === "true" });
+};
 
 export const getFileController = async (req: Request, res: Response) => {
-    try {
-        const file = await getFileService(req.params.id as string);
-        if (!file) {
-            return res.status(404).json({ error: "File not found" });
-        }
-        res.json(file);
-    } catch (error: any) {
-        console.error("❌ Get File Error:", error);
-        res.status(500).json({ error: "Failed to retrieve file" });
-    }
+    const file = await getFileService(req.params.id as string);
+    if (!file) throw new HttpError(404, "File not found");
+    res.json(file);
 };
 
 const MAX_CHECKED_FILES = 100;
@@ -59,7 +44,7 @@ export const checkFilesController = async (req: Request, res: Response) => {
     const { ids, deep } = req.body ?? {};
     const valid = Array.isArray(ids) && ids.length > 0 && ids.length <= MAX_CHECKED_FILES && ids.every((id) => typeof id === "string");
     if (!valid) {
-        return res.status(400).json({ error: `ids must be a list of 1 to ${MAX_CHECKED_FILES} file IDs` });
+        throw new HttpError(400, `ids must be a list of 1 to ${MAX_CHECKED_FILES} file IDs`);
     }
     await respondWhenDone(res, () => checkFiles(ids, deep === true), "Failed to check files");
 };
@@ -68,66 +53,29 @@ export const repairFileController = async (req: Request, res: Response) => {
     await respondWhenDone(res, () => repairFile(req.params.id as string), "Failed to repair file");
 };
 
+const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
+const positive = (value: unknown) => (Number(value) > 0 ? Math.floor(Number(value)) : undefined);
+const FILTERS = [
+    "folderId", "search", "projectName", "projectVersion", "commitHash", "branchName", "buildEnv", "tags",
+    "uploaderName", "uploaderEmail", "sortBy", "sortOrder",
+] as const;
+
 export const listFilesController = async (req: Request, res: Response) => {
-    try {
-        const parsedPage = req.query.page ? Number(req.query.page) : undefined;
-        const parsedLimit = req.query.limit ? Number(req.query.limit) : undefined;
-
-        const result = await listFilesService({
-            page: parsedPage && !isNaN(parsedPage) ? parsedPage : undefined,
-            limit: parsedLimit && !isNaN(parsedLimit) ? parsedLimit : undefined,
-            folderId: req.query.folderId as string,
-            search: req.query.search as string,
-            projectName: req.query.projectName as string,
-            projectVersion: req.query.projectVersion as string,
-            commitHash: req.query.commitHash as string,
-            branchName: req.query.branchName as string,
-            buildEnv: req.query.buildEnv as string,
-            tags: req.query.tags as string,
-            uploaderName: req.query.uploaderName as string,
-            uploaderEmail: req.query.uploaderEmail as string,
-            sortBy: req.query.sortBy as any,
-            sortOrder: req.query.sortOrder as any
-        });
-
-        res.json(result);
-    } catch (err) {
-        console.log(`❌ List files error: ${err}`)
-
-        res.status(500).json({ error: `Failed to fetch files` })
-    }
-}
+    const filters = Object.fromEntries(FILTERS.map((name) => [name, text(req.query[name])]));
+    res.json(await listFilesService({ ...filters, page: positive(req.query.page), limit: positive(req.query.limit) }));
+};
 
 export const searchFilesController = async (req: Request, res: Response) => {
-    try {
-        const query = req.query.query as string;
-        const mode = req.query.mode as any;
-        const folderId = req.query.folderId as string;
-        const parsedLimit = req.query.limit ? Number(req.query.limit) : undefined;
-        const parsedMinScore = req.query.minScore ? Number(req.query.minScore) : undefined;
-
-        const result = await searchFilesService({
-            query,
-            mode,
-            folderId,
-            limit: parsedLimit && !isNaN(parsedLimit) ? parsedLimit : undefined,
-            minScore: parsedMinScore && !isNaN(parsedMinScore) ? parsedMinScore : undefined,
-        });
-
-        res.json(result);
-    } catch (err: any) {
-        console.error("❌ Search Files Error:", err);
-        res.status(500).json({ error: err?.message || "Failed to search files" });
-    }
-}
+    res.json(await searchFilesService({
+        query: text(req.query.query) ?? "",
+        mode: text(req.query.mode) as any,
+        folderId: text(req.query.folderId),
+        limit: positive(req.query.limit),
+        minScore: positive(Number(req.query.minScore) * 1e6) ? Number(req.query.minScore) : undefined,
+    }));
+};
 
 export const deleteFileController = async (req: Request, res: Response) => {
-    try {
-        const { id } = req.params;
-        const result = await deleteFileService(id as string);
-        res.json(result);
-    } catch (error: any) {
-        console.error("❌ Delete File Error:", error);
-        res.status(500).json({ error: error?.message || "Failed to delete file" });
-    }
+    await deleteFileService(req.params.id as string);
+    res.json({ success: true });
 };

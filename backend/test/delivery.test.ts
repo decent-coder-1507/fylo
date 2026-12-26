@@ -50,7 +50,9 @@ test("a share link is used up only by a download that worked", async () => {
     const [content] = [tg.get("me")!.get(file.telegramMessageId)!];
 
     tg.get("me")!.delete(file.telegramMessageId);
-    assert.equal((await call(`/share/${link.token}/download`)).status, 404);
+    const failed = await call(`/share/${link.token}/download`);
+    assert.equal(failed.status, 500);
+    assert.doesNotMatch(await failed.text(), /Telegram/, "visitors don't see what went wrong inside");
     assert.equal(link.useCount, 0);
 
     tg.get("me")!.set(file.telegramMessageId, content);
@@ -65,6 +67,24 @@ test("two visitors can't both take the last use of a link", async () => {
     const results = await Promise.all([1, 2, 3].map(() => call(`/share/${link.token}/download`)));
     assert.deepEqual(results.map((res) => res.status).sort(), [200, 404, 404]);
     assert.equal(link.useCount, 1);
+});
+
+test("a share link has the limits it was asked for, and can be turned off", async () => {
+    const file = await upload("limits.txt", Buffer.from("limits"));
+    const create = (limits: object) => call("/share", { method: "POST", body: JSON.stringify({ fileId: file.id, ...limits }) });
+    for (const wrong of [{ maxUses: 0 }, { maxUses: -1 }, { maxUses: "abc" }, { maxUses: 1.5 }, { expiresInHours: 0 }, { expiresInHours: -5 }]) {
+        assert.equal((await create(wrong)).status, 400, JSON.stringify(wrong));
+    }
+
+    const link = await (await create({ maxUses: 2, expiresInHours: 24 })).json();
+    assert.equal(link.maxUses, 2);
+    assert.ok(Math.abs(new Date(link.expiresAt).getTime() - Date.now() - 24 * 3600_000) < 60_000);
+    assert.deepEqual((await (await call(`/share?fileId=${file.id}`)).json()).map((l: any) => l.id), [link.id]);
+
+    assert.equal((await call(`/share/${link.token}`)).status, 200);
+    assert.equal((await call(`/share/${link.id}`, { method: "DELETE" })).status, 200);
+    assert.equal((await call(`/share/${link.token}`)).status, 404);
+    assert.equal((await call(`/share/${link.token}/download`)).status, 404);
 });
 
 test("a lost database can be rebuilt from an exported index", async () => {

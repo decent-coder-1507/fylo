@@ -1,5 +1,7 @@
 import express from "express";
 import cors from "cors";
+import { HttpError } from "./lib/http-error";
+import { handleErrors } from "./middleware/handle-errors";
 import { requireAccess } from "./middleware/require-access";
 import filesRoutes from "./modules/files/files.routes";
 import foldersRoutes from "./modules/folders/folders.routes";
@@ -55,5 +57,7 @@ app.use("/api/uploads", uploadsRoutes);
 app.use("/api/artifacts", artifactsRoutes);
 app.use("/api/ai", aiRoutes);
 app.use("/api/chat", chatRoutes);
+app.use("/api", (req, _res, next) => next(new HttpError(404, `There is no ${req.method} ${req.originalUrl.split("?")[0]}`)));
+app.use(handleErrors);
 
 export default app;

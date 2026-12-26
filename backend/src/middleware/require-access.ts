@@ -23,7 +23,10 @@ const expected = digest(accessToken);
  */
 export const requireAccess = (req: Request, res: Response, next: NextFunction) => {
     const token = req.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
-    if (token && timingSafeEqual(digest(token), expected)) return next();
+    if (token && timingSafeEqual(digest(token), expected)) {
+        res.locals.hasAccess = true;
+        return next();
+    }
 
     return res.status(401).json({
         error: "A valid access token is required.",

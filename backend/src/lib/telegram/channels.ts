@@ -1,16 +1,17 @@
 import { client } from "./client";
+import { withStallLimit } from "./requests";
 import { Api } from "telegram";
 import bigInt from "big-integer";
 
 export const createTelegramFolderChannel = async (name: string) => {
-    const result = await client.invoke(
+    const result = await withStallLimit(() => client.invoke(
         new Api.channels.CreateChannel({
             title: name,
             about: `Fylo Folder: ${name}`,
             megagroup: false,
             broadcast: true
         })
-    );
+    ));
 
     const channel = (result as any).chats[0];
 
@@ -36,9 +37,5 @@ export const deleteTelegramFolderChannel = async (telegramId: string, accessHash
         channel = bigInt(telegramId);
     }
 
-    await client.invoke(
-        new Api.channels.DeleteChannel({
-            channel,
-        })
-    );
+    await withStallLimit(() => client.invoke(new Api.channels.DeleteChannel({ channel })));
 };

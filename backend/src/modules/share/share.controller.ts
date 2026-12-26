@@ -1,70 +1,35 @@
 import { Request, Response } from "express";
 import { env } from "../../config/env";
-import { createShareLinkService, downloadSharedFileService, getShareLinkInfoService } from "./share.service";
+import { createShareLink, deleteShareLink, describeSharedFile, downloadSharedFile, listShareLinks } from "./share.service";
+
+const serverUrl = (req: Request) => `${req.protocol}://${req.get("host")}`;
+const downloadUrl = (req: Request, token: string) => `${serverUrl(req)}/api/share/${token}/download`;
+const shareUrl = (req: Request, token: string) =>
+    `${env.clientUrl || (env.serveWeb ? serverUrl(req) : "http://localhost:3000")}/share/${token}`;
+
+const withUrls = <T extends { token: string }>(req: Request, link: T) =>
+    ({ ...link, shareUrl: shareUrl(req, link.token), downloadUrl: downloadUrl(req, link.token) });
 
 export const createShareLinkController = async (req: Request, res: Response) => {
-    try {
-        const { fileId, expiresInHours, maxUses } = req.body;
+    res.json(withUrls(req, await createShareLink(req.body ?? {})));
+};
 
-        if (!fileId) {
-            return res.status(400).json({ error: "fileId is required" });
-        }
+export const listShareLinksController = async (req: Request, res: Response) => {
+    const { fileId } = req.query;
+    const links = await listShareLinks(typeof fileId === "string" ? fileId : undefined);
+    res.json(links.map((link) => withUrls(req, link)));
+};
 
-        const shareLink = await createShareLinkService({
-            fileId,
-            expiresInHours: expiresInHours ? Number(expiresInHours) : undefined,
-            maxUses: maxUses ? Number(maxUses) : undefined
-        });
-
-        const serverUrl = `${req.protocol}://${req.get("host")}`;
-        const clientUrl = env.clientUrl || (env.serveWeb ? serverUrl : "http://localhost:3000");
-        const shareUrl = `${clientUrl}/share/${shareLink.token}`;
-        const downloadUrl = `${serverUrl}/api/share/${shareLink.token}/download`;
-
-        res.json({
-            ...shareLink,
-            shareUrl,
-            downloadUrl
-        });
-    } catch (error: any) {
-        console.error("❌ Create Share Link Error:", error);
-        res.status(500).json({ error: error.message || "Failed to create share link" });
-    }
+export const deleteShareLinkController = async (req: Request, res: Response) => {
+    await deleteShareLink(req.params.id as string);
+    res.json({ success: true });
 };
 
 export const getShareLinkInfoController = async (req: Request, res: Response) => {
-    try {
-        const token = req.params.token as string;
-
-        if (!token) {
-            return res.status(400).json({ error: "Token is required" });
-        }
-
-        const info = await getShareLinkInfoService(token);
-        const downloadUrl = `${req.protocol}://${req.get("host")}/api/share/${token}/download`;
-
-        res.json({
-            ...info,
-            downloadUrl
-        });
-    } catch (error: any) {
-        console.error("❌ Get Share Link Info Error:", error);
-        res.status(404).json({ error: error.message || "Failed to get share link info" });
-    }
+    const token = req.params.token as string;
+    res.json({ ...(await describeSharedFile(token)), downloadUrl: downloadUrl(req, token) });
 };
 
 export const downloadShareLinkController = async (req: Request, res: Response) => {
-    try {
-        const token = req.params.token as string;
-
-        if (!token) {
-            return res.status(400).json({ error: "Token is required" });
-        }
-
-        await downloadSharedFileService(token, res);
-    } catch (error: any) {
-        console.error("❌ Download Share Link Error:", error);
-        if (res.headersSent) return; // The stream already closed the connection
-        res.status(404).json({ error: error.message || "Failed to resolve share link" });
-    }
+    await downloadSharedFile(req.params.token as string, res);
 };

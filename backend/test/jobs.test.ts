@@ -8,7 +8,8 @@ const { newFolder, upload } = await import("./helpers.ts");
 const { aiConfig, AiRateLimitError, embeddingKey, findSimilarFiles, globalAiService, saveEmbedding } = await import("../src/modules/ai/index.ts");
 const { applyAiSetting, nextAiJob, nextPreview } = await import("../src/modules/jobs/worker.ts");
 const { JobLane } = await import("../src/modules/jobs/job-lane.ts");
-const { deleteFileService, searchFilesService } = await import("../src/modules/files/files.service.ts");
+const { deleteFileService } = await import("../src/modules/files/files.service.ts");
+const { searchFilesService } = await import("../src/modules/search/search.service.ts");
 const { globalProcessorRegistry } = await import("../src/modules/previews/processors/registry.ts");
 const { client } = await import("../src/lib/telegram/client.ts");
 

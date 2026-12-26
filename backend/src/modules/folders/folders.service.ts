@@ -1,62 +1,48 @@
-import { createTelegramFolderChannel, deleteTelegramFolderChannel } from "../../lib/telegram/channels"
-import { createFolderRecord, findFolders, findFolderById, deleteFolderRecord } from "./folders.repository"
-import prisma from "../../lib/db/prisma"
+import prisma from "../../lib/db/prisma";
+import { HttpError } from "../../lib/http-error";
+import { withFolderLock } from "../../lib/lock";
+import { createTelegramFolderChannel, deleteTelegramFolderChannel } from "../../lib/telegram/channels";
+import { deletePreviewAssets } from "../previews/previews.service";
+import { findFolder } from "./folders.repository";
 
-export const createFolderService = async (name: string) => {
-    // 1. Verify DB is online and responsive first to prevent orphaned Telegram channels
+const MAX_NAME_LENGTH = 128; // Telegram's limit for a channel title
+
+export async function createFolderService(name: string) {
+    const title = typeof name === "string" ? name.trim() : "";
+    if (!title) throw new HttpError(400, "A folder name is required");
+    if (title.length > MAX_NAME_LENGTH) throw new HttpError(400, `Folder names can be up to ${MAX_NAME_LENGTH} characters`);
+
+    // Fail before creating a channel that nothing would remember
+    await prisma.$queryRaw`SELECT 1`;
+    const channel = await createTelegramFolderChannel(title);
+    const telegramId = channel.telegramId.toString();
     try {
-        await prisma.$queryRaw`SELECT 1`;
-    } catch (err) {
-        console.error("❌ Database health check failed. Aborting folder creation to prevent orphaned Telegram channels.");
-        throw new Error("Database is currently unavailable. Please try again in a moment.");
+        return await prisma.folder.create({ data: { name: title, telegramId: BigInt(telegramId), accessHash: channel.accessHash } });
+    } catch (error) {
+        await deleteTelegramFolderChannel(telegramId, channel.accessHash)
+            .catch((cleanupError) => console.error(`⚠️ The channel "${title}" is left over in Telegram:`, cleanupError));
+        throw error;
     }
-
-    // 2. create tg channel
-    const tgChannel = await createTelegramFolderChannel(name);
-
-    // 3. save in db
-    const folder = await createFolderRecord({
-        name,
-        telegramId: BigInt(tgChannel.telegramId),
-        accessHash: tgChannel.accessHash
-    })
-
-    return folder;
 }
 
-export const listFoldersService = async () => {
-    return findFolders();
-}
+/** Telegram's answer when the channel is already gone, for example because it was deleted in the Telegram app. */
+const isChannelGone = (error: any) => /CHANNEL_(INVALID|PRIVATE)/.test(error?.errorMessage ?? error?.message ?? "");
 
-export const getFolderByIdService = async (id: string) => {
-    return findFolderById(id);
-}
+export async function deleteFolderService(id: string) {
+    const folder = await findFolder(id);
+    if (!folder) throw new HttpError(404, "Folder not found");
 
-export const deleteFolderService = async (id: string) => {
-    // 1. Get the folder details from the DB
-    const folder = await prisma.folder.findUnique({
-        where: { id },
-        include: { files: true }
+    await withFolderLock(folder.id, async () => {
+        await deleteTelegramFolderChannel(folder.telegramId.toString(), folder.accessHash ?? undefined).catch((error) => {
+            if (!isChannelGone(error)) throw error;
+        });
+
+        const files = await prisma.file.findMany({ where: { folderId: folder.id }, select: { id: true } });
+        for (const file of files) await deletePreviewAssets(file.id);
+
+        await prisma.$transaction([
+            prisma.file.deleteMany({ where: { folderId: folder.id } }),
+            prisma.folder.delete({ where: { id: folder.id } }),
+        ]);
     });
-
-    if (!folder) {
-        throw new Error("Folder not found");
-    }
-
-    // 2. Delete the Telegram Channel
-    try {
-        await deleteTelegramFolderChannel(folder.telegramId.toString(), folder.accessHash || undefined);
-        console.log(`Successfully deleted Telegram channel for folder: ${folder.name}`);
-    } catch (err) {
-        // Log error and continue deleting DB records so we don't end up with dead DB references if the channel is already deleted on Telegram manually
-        console.error(`⚠️ Failed to delete Telegram channel:`, err);
-    }
-
-    // 3. Delete files inside the folder from the database (cascade deletes chunks)
-    await prisma.file.deleteMany({
-        where: { folderId: id }
-    });
-
-    // 4. Delete the folder record from the database
-    return deleteFolderRecord(id);
-};
+}

@@ -1,6 +1,7 @@
 import { Api } from "telegram";
 import bigInt from "big-integer";
 import { client } from "./client";
+import { withStallLimit } from "./requests";
 
 /** The parts of a File record that say where its bytes are. */
 export interface StoredFile {
@@ -46,7 +47,7 @@ export async function fetchMessages(folder: StoredFile["folder"], messageIds: nu
     const ids = [...new Set(messageIds)];
     for (let i = 0; i < ids.length; i += MESSAGES_PER_REQUEST) {
         const batch = ids.slice(i, i + MESSAGES_PER_REQUEST);
-        for (const message of await client.getMessages(telegramPeer(folder), { ids: batch })) {
+        for (const message of await withStallLimit(() => client.getMessages(telegramPeer(folder), { ids: batch }))) {
             if (message?.media) found.set(message.id, message);
         }
     }
@@ -124,7 +125,7 @@ export async function* readStoredFile(file: StoredFile): AsyncGenerator<Buffer> 
             throw new StoredFileError(`"${file.name}" is no longer in Telegram (part ${index + 1} of ${parts.length})`);
         }
 
-        const data = await client.downloadMedia(message);
+        const data = await withStallLimit((progressCallback) => client.downloadMedia(message, { progressCallback }));
         if (!Buffer.isBuffer(data)) {
             throw new Error(`Telegram returned no content for "${file.name}" (part ${index + 1} of ${parts.length})`);
         }
