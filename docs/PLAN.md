@@ -1,6 +1,6 @@
 # Fylo: review and plan
 
-Written 25 December 2026, after reading the backend, CLI and web app and running them against a fake Telegram and a fake database. Updated 26 December 2026, after a test on a real Telegram account and the first part of phase 2.
+Written 25 December 2026, after reading the backend, CLI and web app and running them against a fake Telegram and a fake database. Updated 26 December 2026, after a test on a real Telegram account, the first part of phase 2, and separate reviews of storage, security, AI, the web app, the CLI and the market.
 
 ## What Fylo is
 
@@ -17,11 +17,16 @@ These are different products for different people. This plan follows the first o
 
 **As a free, unlimited Telegram drive: no.** That space is crowded and the established projects are far ahead. In December 2026, [tdl](https://github.com/iyear/tdl) had about 8,500 GitHub stars, [Telegram-Drive](https://github.com/caamer20/Telegram-Drive) about 6,300 and [teldrive](https://github.com/tgdrive/teldrive) about 3,300, all active. [teledrive](https://github.com/mgilangjanuar/teledrive), with about 2,000, is archived.
 
-**As a self-hosted vault for build artifacts and project files, searchable by people and AI agents: yes.** This is what the README describes and what the CLI is already built for. Tools that give AI agents a place to store and find files are new and small. [Artifact Server](https://github.com/plannotator/artifact-server) had about 460 stars. Fylo already has the pieces most of them lack: project and version metadata, Git detection, resumable uploads, previews and semantic search.
+**As a vault for the output of AI agents: no longer.** An earlier version of this plan called that field new and small. It was wrong. This year [GitHub](https://github.blog/changelog/2026-12-10-issue-artifacts-ga/), [Anthropic](https://code.claude.com/docs/en/artifacts) and [Cloudflare](https://developers.cloudflare.com/artifacts/platform/pricing/) all shipped their own, and [Open Artifacts](https://github.com/openartifactsai/open-artifacts) reached about 2,100 stars in five weeks.
+
+**As a self-hosted tool that keeps builds and files safe and proves it: useful, but unproven.** Nothing in it is hard to copy, so there is no moat today. Two things could become one: a place in people's CI workflows, and a record of never losing a file.
+
+**The one signal worth testing** is that open-source Android projects already post their builds to Telegram from CI, and some run into its 50 MB limit for bots. [Rethink](https://github.com/celzero/rethink-app/blob/main/.github/workflows/nightly.yml) checks for that limit in its workflow. GitHub's own artifacts [can't be downloaded without an account](https://github.com/actions/upload-artifact/issues/51) (190 reactions, open since 2020). [GitHub Releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) and [Obtainium](https://github.com/ImranR98/Obtainium) may already be good enough for them, though, and nobody has been asked yet.
 
 **The main risk is Telegram.** Its [API terms](https://core.telegram.org/api/terms) neither allow nor ban file storage, but:
 
 - Accounts using unofficial clients are watched for abuse, and flooding can mean a permanent ban. A ban would take the files with it.
+- The separate [terms for bots](https://telegram.org/tos/bot-developers) name "cloud storage sites" as a use that is not allowed. Fylo signs in as a user, not as a bot, so it can't switch to bots to avoid the point above.
 - The terms broadly restrict using data obtained from Telegram for AI. Fylo's AI worker downloads files from Telegram before analysing them.
 - The app must say clearly that it uses the Telegram API.
 
@@ -79,8 +84,26 @@ New in the CLI: `fylo folders`, `download`, `restore`, `doctor` (with `--deep` a
 | A preview that failed once was never tried again | It stayed "queued" forever. It is now tried three times |
 | A Gemini rate limit marked files as failed for good | Uploading many files at once lost their summaries. Fylo now waits and continues |
 | Files stored while AI was off were never processed | Adding a key now catches up |
-| A server started without a network never connected to Telegram | It now keeps trying |
+| A server started without a network never connected to Telegram | It now keeps trying. The first fix only helped when the attempt timed out, not when it failed at once |
 | The landing page made claims that were not true | It now says what Fylo does, where files are and what the limits are |
+
+### Fixed on 26 December 2026, after the reviews
+
+| Problem | Effect |
+|---|---|
+| A lost connection while saving could leave a file half recorded | It could not be read afterwards. Now either everything is saved or nothing |
+| Deleting a file while a copy of it was being stored | The copy lost its bytes |
+| An upload to a deleted folder went to Saved Messages | It is now refused |
+| A part of a large file could have any size | The file was recorded as complete, but damaged |
+| Repeating a request after a lost answer | The file was stored twice. The same file is now returned |
+| A file was removed from the list even when Telegram refused to delete it | Its messages could never be found again |
+| A refused phone number was sent to Telegram again and again | Dozens of requests in seconds, which can get an account limited |
+| Names such as `résumé.pdf` were garbled when uploaded in the browser | Names stored earlier stay as they are |
+| Uploads that took longer than five minutes were cut off | They now have 12 hours |
+| A share limit of 0 meant "no limit" | It is now refused, and links can be listed and turned off |
+| Visitors to a share link could see internal error messages | They now see a general one |
+| Many stalled downloads could use up the server's memory | Public downloads are limited to ten at a time |
+| The server could be reached from the whole network | It now listens only on this computer unless `HOST` is set |
 
 ### Tested on a real Telegram account
 
@@ -93,7 +116,8 @@ On 26 December 2026, in a private test folder that was deleted afterwards: six f
 - Existing vaults still hold damage from the old bugs until `fylo doctor --deep --fix` is run. Images that Telegram re-encoded can only be replaced from the originals.
 - The index backup is manual. It should be saved to storage automatically, and encrypted.
 - Files are limited to about 2 GB by the database column. Changing it needs a database migration.
-- Downloads cannot be resumed or seeked. Files that an older version stored as one large message are still loaded into memory whole.
+- Parts of uploads that were never finished stay in Telegram until the upload is dropped.
+- Files that an older version stored as one large message are still loaded into memory whole.
 
 **Misleading or missing in the web app**
 - There is no page for chat across files, and none for search on its own.

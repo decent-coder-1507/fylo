@@ -1,20 +1,38 @@
-import { 
-    getProjectsGrouped, 
-    getProjectVersions, 
-    getArtifactTagsSummary 
-} from "./artifacts.repository";
+import prisma from "../../lib/db/prisma";
 
-export const listProjectsService = async () => {
-    return await getProjectsGrouped();
-};
+export interface ProjectSummary {
+    projectName: string;
+    buildsCount: number;
+    filesCount: number;
+    latestVersion: string | null;
+    latestBranch: string | null;
+    latestCommit: string | null;
+    latestEnv: string | null;
+    updatedAt: Date;
+    tags: string[];
+}
 
-export const listProjectVersionsService = async (projectName: string) => {
-    if (!projectName) {
-        throw new Error("Project name is required");
-    }
-    return await getProjectVersions(projectName);
-};
+/** Every project with its newest file's details. Files with the same version, commit, branch and environment are one build. */
+export const listProjects = () => prisma.$queryRaw<ProjectSummary[]>`
+    SELECT * FROM (
+        SELECT DISTINCT ON (file."projectName")
+            file."projectName", totals."buildsCount", totals."filesCount", file."projectVersion" AS "latestVersion",
+            file."branchName" AS "latestBranch", file."commitHash" AS "latestCommit", file."buildEnv" AS "latestEnv",
+            file."createdAt" AS "updatedAt", file.tags
+        FROM "File" AS file
+        JOIN (
+            SELECT "projectName", count(*)::int AS "filesCount",
+                   count(DISTINCT ("projectVersion", "commitHash", "branchName", "buildEnv"))::int AS "buildsCount"
+            FROM "File" WHERE "projectName" IS NOT NULL GROUP BY "projectName"
+        ) AS totals USING ("projectName")
+        ORDER BY file."projectName", file."createdAt" DESC, file.id
+    ) AS projects ORDER BY "updatedAt" DESC`;
 
-export const listTagsSummaryService = async () => {
-    return await getArtifactTagsSummary();
-};
+export const listProjectFiles = (projectName: string) =>
+    prisma.file.findMany({
+        where: { projectName: { equals: projectName, mode: "insensitive" } },
+        orderBy: { createdAt: "desc" },
+    });
+
+export const listTags = () => prisma.$queryRaw<{ name: string; count: number }[]>`
+    SELECT tag AS name, count(*)::int AS count FROM "File", unnest(tags) AS tag GROUP BY tag ORDER BY count DESC, tag`;

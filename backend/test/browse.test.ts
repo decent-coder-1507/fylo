@@ -184,3 +184,15 @@ test("the overview counts shared bytes once, and the status notices changes", as
     assert.equal((await api("GET", "/status")).body.revision, after[1].revision);
     assert.equal(after[1].limits.partBytes, 10 * 1024 * 1024);
 });
+
+test("a project's builds are counted, not its files", async () => {
+    const build = (version: string, commitHash: string | null, names: string[], day: number) =>
+        prisma.file.createMany({ data: names.map((name, i) => ({ name, telegramMessageId: 5000 + i, projectName: "shop", projectVersion: version, commitHash, tags: ["web", version], createdAt: new Date(2026, 0, day) })) });
+    await build("1.0", "aaa", ["a", "b", "c"], 1);
+    await build("1.1", null, ["a", "b"], 2);
+
+    const [project] = (await api("GET", "/artifacts/projects")).body;
+    assert.deepEqual([project.projectName, project.buildsCount, project.filesCount, project.latestVersion], ["shop", 2, 5, "1.1"]);
+    assert.equal((await api("GET", "/artifacts/projects/SHOP/versions")).body.length, 5);
+    assert.deepEqual((await api("GET", "/artifacts/tags")).body, [{ name: "web", count: 5 }, { name: "1.0", count: 3 }, { name: "1.1", count: 2 }]);
+});
