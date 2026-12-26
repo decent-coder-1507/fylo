@@ -2,18 +2,19 @@
 
 import Link from "next/link";
 import { ArrowRight, Moon, Sun } from "lucide-react";
-import { useTheme } from "@/app/theme-provider";
+import { Logo } from "@/components/logo";
+import { setTheme, useTheme } from "@/lib/theme";
 
 const SOURCE_URL = "https://github.com/decent-coder-1507/fylo";
 
 const steps = [
   {
     title: "Send a folder",
-    text: "Run one command after a build, on your machine or in CI. Only new and changed files are uploaded, tagged with their project, version and commit.",
+    text: "Run one command after a build, on your machine or in CI. Only new and changed files are uploaded, together with the project, version and commit they belong to.",
   },
   {
     title: "Find it again",
-    text: "Browse folders, preview images, PDFs, code and Markdown, or search by name. With an AI key you can also search by meaning and ask questions about a document.",
+    text: "Browse folders, preview images, PDFs, code and Markdown, or search by name, project or version. With an AI key you can also search by content and ask questions about a document.",
   },
   {
     title: "Get it back",
@@ -25,7 +26,7 @@ const questions = [
   {
     question: "Where are my files?",
     answer:
-      "In your own Telegram account. Every folder is a private channel that only you can see. A PostgreSQL database on your server remembers which message holds which file, so back that index up as well.",
+      "In your own Telegram account. Every folder is a private channel that only you can see, and files outside a folder go to your Saved Messages. A PostgreSQL database on your server remembers which message holds which file, so back that index up as well.",
   },
   {
     question: "Who can read them?",
@@ -35,7 +36,7 @@ const questions = [
   {
     question: "What does the AI see?",
     answer:
-      "Nothing, unless you add a Google Gemini key. With a key, the text of your documents and the questions you ask are sent to Google to make summaries, tags and search results.",
+      "Nothing, unless you add a Google Gemini key. With a key, the names and the text of your files and the questions you ask are sent to Google to make summaries, tags and search results.",
   },
   {
     question: "What are the limits?",
@@ -45,35 +46,32 @@ const questions = [
   {
     question: "Can I share a file?",
     answer:
-      "Yes. A share link can expire after a set time or a number of downloads. Whoever opens it sees that one file and nothing else.",
+      "Yes. A share link ends after a time you choose, and after a number of downloads if you want. You can turn it off at any moment. Whoever opens it sees that one file and nothing else.",
   },
 ];
 
 export default function LandingPage() {
-  const { theme, toggleTheme } = useTheme();
+  const { isDark } = useTheme();
 
   return (
-    <div className="min-h-screen bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-50 transition-colors duration-200">
-      <header className="border-b border-zinc-200 dark:border-zinc-800">
+    <div className="min-h-dvh">
+      <header className="border-b border-line">
         <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between">
           <Link href="/">
-            <img
-              src="/fylo-complete-logo.png"
-              alt="Fylo"
-              className="h-12 w-auto -ml-5 object-contain dark:invert dark:hue-rotate-180"
-            />
+            <Logo className="h-9" />
           </Link>
           <div className="flex items-center gap-3">
             <button
-              onClick={toggleTheme}
-              aria-label={theme === "dark" ? "Use light theme" : "Use dark theme"}
-              className="flex items-center justify-center w-10 h-10 rounded-lg text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors cursor-pointer"
+              type="button"
+              onClick={() => setTheme(isDark ? "light" : "dark")}
+              aria-label={isDark ? "Use light theme" : "Use dark theme"}
+              className="flex items-center justify-center w-10 h-10 rounded-control text-ink-2 hover:bg-sunken transition-colors"
             >
-              {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              {isDark ? <Sun aria-hidden className="w-4 h-4" /> : <Moon aria-hidden className="w-4 h-4" />}
             </button>
             <Link
               href="/dashboard"
-              className="h-10 px-4 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-900 text-sm font-medium flex items-center transition-colors"
+              className="h-10 px-4 rounded-control border border-edge hover:bg-sunken text-sm font-medium flex items-center transition-colors"
             >
               Open Fylo
             </Link>
@@ -87,65 +85,65 @@ export default function LandingPage() {
             <h1 className="text-4xl sm:text-5xl font-bold tracking-tight leading-[1.1] text-balance">
               A vault for your builds and project files
             </h1>
-            <p className="text-lg text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-prose">
+            <p className="text-lg text-ink-2 leading-relaxed max-w-prose">
               Fylo runs on your own computer or server and keeps files in your own Telegram account.
               Upload from the command line, find things later, and restore them byte for byte.
             </p>
             <div className="flex flex-wrap gap-3">
               <Link
                 href="/dashboard"
-                className="h-12 px-6 rounded-lg bg-zinc-900 hover:bg-zinc-700 text-zinc-50 dark:bg-zinc-50 dark:text-zinc-950 dark:hover:bg-zinc-300 font-medium flex items-center gap-2 transition-colors"
+                className="h-12 px-6 rounded-control bg-ink hover:bg-ink-2 text-bg font-medium flex items-center gap-2 transition-colors"
               >
                 Open your vault
-                <ArrowRight className="w-4 h-4" />
+                <ArrowRight aria-hidden className="w-4 h-4" />
               </Link>
               <a
                 href={`${SOURCE_URL}#readme`}
-                className="h-12 px-6 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-900 font-medium flex items-center transition-colors"
+                className="h-12 px-6 rounded-control border border-edge hover:bg-sunken font-medium flex items-center transition-colors"
               >
                 Set up your own
               </a>
             </div>
           </div>
 
-          <pre className="rounded-xl bg-zinc-900 text-zinc-300 border border-zinc-800 p-5 text-sm leading-relaxed font-mono overflow-x-auto">
+          <pre className="rounded-panel bg-surface text-ink-2 border border-line p-5 text-sm leading-relaxed font-mono whitespace-pre-wrap wrap-anywhere">
             <code>
-              <span className="text-zinc-50">$ fylo sync ./dist --name app-builds</span>
-              {"\n✔ Synchronization completed successfully.\n\n"}
-              <span className="text-zinc-50">$ fylo doctor --deep</span>
-              {"\nChecked 218 file(s): 0 damaged or missing\n\n"}
-              <span className="text-zinc-50">$ fylo restore ./dist --name app-builds</span>
-              {"\nRestored: 218, failed: 0"}
+              <span className="text-ink">$ fylo sync ./dist --name app-builds</span>
+              {'\n✔ "app-builds" is up to date: 218 uploaded, 0 deleted, 0 unchanged.\n\n'}
+              <span className="text-ink">$ fylo doctor --deep</span>
+              {"\nChecked 218 file(s): 0 damaged or missing, 0 stored compressed, 0 repaired.\n\n"}
+              <span className="text-ink">$ fylo restore ./restored --name app-builds</span>
+              {"\nRestored: 218, already up to date: 0, failed: 0\n✔ Restore complete."}
             </code>
           </pre>
         </section>
 
-        <section className="py-14 border-t border-zinc-200 dark:border-zinc-800 grid gap-10 md:grid-cols-3">
+        <section className="py-14 border-t border-line grid gap-10 md:grid-cols-3">
           {steps.map((step) => (
             <div key={step.title} className="space-y-2">
               <h2 className="text-lg font-semibold">{step.title}</h2>
-              <p className="text-zinc-600 dark:text-zinc-400 leading-relaxed">{step.text}</p>
+              <p className="text-ink-2 leading-relaxed">{step.text}</p>
             </div>
           ))}
         </section>
 
-        <section className="py-14 border-t border-zinc-200 dark:border-zinc-800">
+        <section className="py-14 border-t border-line">
           <h2 className="text-2xl font-bold tracking-tight mb-8">Before you rely on it</h2>
           <dl className="space-y-8">
             {questions.map(({ question, answer }) => (
               <div key={question} className="grid gap-2 md:grid-cols-3 md:gap-10">
                 <dt className="font-semibold">{question}</dt>
-                <dd className="md:col-span-2 text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-prose">{answer}</dd>
+                <dd className="md:col-span-2 text-ink-2 leading-relaxed max-w-prose">{answer}</dd>
               </div>
             ))}
           </dl>
         </section>
       </main>
 
-      <footer className="border-t border-zinc-200 dark:border-zinc-800">
-        <div className="max-w-5xl mx-auto px-6 py-8 flex flex-col sm:flex-row gap-3 sm:items-center justify-between text-sm text-zinc-600 dark:text-zinc-400">
+      <footer className="border-t border-line">
+        <div className="max-w-5xl mx-auto px-6 py-8 flex flex-col sm:flex-row gap-3 sm:items-center justify-between text-sm text-ink-2">
           <p>Fylo uses the Telegram API. It is not made or endorsed by Telegram.</p>
-          <a href={SOURCE_URL} className="hover:text-zinc-900 dark:hover:text-zinc-50 underline underline-offset-4">
+          <a href={SOURCE_URL} className="hover:text-ink underline underline-offset-4">
             Source code
           </a>
         </div>
