@@ -125,16 +125,54 @@ async function pointAt(file: LoadedFile, stored: StoredLocation, changes: object
     scheduleAiProcessing(file.id);
 }
 
+/** Corrects the record of a file that is intact, but whose size an older version recorded wrong. */
+async function correctSize(file: LoadedFile): Promise<boolean> {
+    if (!file.checksum || file.isChunked) return false;
+
+    const message = (await fetchMessages(file.folder, [file.telegramMessageId])).get(file.telegramMessageId);
+    const size = Number(message?.media.document?.size);
+    // The message may be another file's, so only the checksum can prove that this is the right content
+    if (!size || size === file.size || !(await isIntact({ ...file, size }))) return false;
+
+    await prisma.file.update({ where: { id: file.id }, data: { size } });
+    return true;
+}
+
+/** What changes in the records of a .gz file when it becomes the file that was uploaded. */
+function unpackedRecord(file: LoadedFile, checksum: string) {
+    const original = originalOf(file)!;
+    const { name, size, mimeType = null } = original;
+    return {
+        changes: { name, size, mimeType, checksum },
+        plan: {
+            ...(file.uploadSession!.plan as object),
+            metadata: { ...original, checksum },
+            originalMetadata: null,
+            compression: { shouldCompress: false, algorithm: null, expectedCompressionRatio: 1 },
+        },
+    };
+}
+
 /** Restores a file's content from another record that holds the same bytes. */
 async function copyFromIntactFile(file: LoadedFile): Promise<boolean> {
-    if (!file.checksum) return false;
+    if (file.checksum && await copyFrom(file, file.checksum)) return true;
 
-    const copies = await loadFiles({ checksum: file.checksum, id: { not: file.id } });
+    // The good copy of a .gz file may have been unpacked already
+    const unpacked = originalOf(file)?.checksum;
+    if (!unpacked) return false;
+    const { changes, plan } = unpackedRecord(file, unpacked);
+    return copyFrom(file, unpacked, changes, plan);
+}
+
+async function copyFrom(file: LoadedFile, checksum: string, changes: { name?: string } = {}, plan?: object): Promise<boolean> {
+    const copies = await loadFiles({ checksum, id: { not: file.id } });
     // A copy in the same folder can share its messages, so try those first
     copies.sort((a, b) => Number(b.folderId === file.folderId) - Number(a.folderId === file.folderId));
 
     for (const copy of copies) {
         if (copy.size === null || !(await isIntact(copy))) continue;
+        // Older versions could record the wrong size. The same content has the same size.
+        const corrected = { ...changes, size: copy.size };
 
         if (copy.folderId === file.folderId) {
             const { telegramMessageId, isChunked, totalChunks } = copy;
@@ -142,7 +180,7 @@ async function copyFromIntactFile(file: LoadedFile): Promise<boolean> {
             const shared = await withFolderLock(copy.folderId, async () => {
                 // It may have been deleted, along with its messages, while it was being checked
                 if (!(await prisma.file.findUnique({ where: { id: copy.id } }))) return false;
-                await pointAt(file, { telegramMessageId, isChunked, totalChunks, chunks });
+                await pointAt(file, { telegramMessageId, isChunked, totalChunks, chunks }, corrected, plan);
                 return true;
             });
             if (!shared) continue;
@@ -150,7 +188,7 @@ async function copyFromIntactFile(file: LoadedFile): Promise<boolean> {
             await withTempDir(async (dir) => {
                 const local = path.join(dir, "content");
                 await pipeline(Readable.from(readStoredFile(copy)), fs.createWriteStream(local));
-                await pointAt(file, await storeFile(file.folder, file.name, local, copy.size!));
+                await pointAt(file, await storeFile(file.folder, changes.name ?? file.name, local, copy.size!), corrected, plan);
             });
         }
         return true;
@@ -171,17 +209,8 @@ async function unpack(file: LoadedFile) {
             throw new StoredFileError(`Unpacking "${file.name}" did not give back the original file, so it was left as it is`);
         }
 
-        await pointAt(
-            file,
-            await storeFile(file.folder, original.name, local, size),
-            { name: original.name, size, mimeType: original.mimeType ?? null, checksum },
-            {
-                ...(file.uploadSession!.plan as object),
-                metadata: { ...original, checksum },
-                originalMetadata: null,
-                compression: { shouldCompress: false, algorithm: null, expectedCompressionRatio: 1 },
-            },
-        );
+        const { changes, plan } = unpackedRecord(file, checksum);
+        await pointAt(file, await storeFile(file.folder, original.name, local, size), changes, plan);
     });
     // The new copy is in place. The .gz was verified as this file's own content, so it can go.
     await withFolderLock(file.folderId, () => deleteUnsharedMessages(file))
@@ -202,7 +231,7 @@ export async function repairFile(id: string): Promise<FileCheck & { repaired: bo
     let result = await check();
     let repaired = false;
     if (result.status === "damaged" || result.status === "missing") {
-        repaired = await copyFromIntactFile(file);
+        repaired = await correctSize(file) || await copyFromIntactFile(file);
         if (!repaired) return { ...result, repaired };
         file = await load();
         result = await check();

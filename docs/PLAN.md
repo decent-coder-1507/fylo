@@ -105,6 +105,13 @@ New in the CLI: `fylo folders`, `download`, `restore`, `doctor` (with `--deep` a
 | Many stalled downloads could use up the server's memory | Public downloads are limited to ten at a time |
 | The server could be reached from the whole network | It now listens only on this computer unless `HOST` is set |
 
+### Fixed on 27 December 2026, before repairing a real vault
+
+| Problem | Effect |
+|---|---|
+| `doctor --fix` could unpack the only good `.gz` copy before repairing its damaged duplicates | The duplicates could no longer be repaired |
+| An intact file whose size was recorded wrong could not be repaired | It counted as damaged and could not be opened |
+
 ### Tested on a real Telegram account
 
 On 26 December 2026, in a private test folder that was deleted afterwards: six files, including an image, an empty file and an 11 MB file in two parts. Upload, a second sync that uploads nothing, restore, and a full checksum comparison all worked. Deleting one of two identical images kept the message they share, and replacing or deleting a file removed only its own messages.

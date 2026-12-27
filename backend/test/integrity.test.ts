@@ -87,6 +87,32 @@ test("damage without another copy is reported, nothing is deleted, and uploading
     assert.ok((await read(file.id)).equals(data));
 });
 
+test("an intact file with a wrong recorded size is corrected without storing it again", async () => {
+    const folder = await newFolder("Wrong size only");
+    const text = Buffer.from("this content was right all along");
+    const file = await upload("notes.txt", text, folder.id);
+    db.file.find((f) => f.id === file.id).size = 5;
+    const messages = [...channelOf(folder).keys()];
+
+    assert.equal(await statusOf(file.id), "damaged");
+    assert.equal((await repairFile(file.id)).repaired, true);
+    assert.equal(await statusOf(file.id, true), "ok");
+    assert.ok((await read(file.id)).equals(text));
+    assert.deepEqual([...channelOf(folder).keys()], messages);
+});
+
+test("a wrong recorded size is corrected from the intact copy", async () => {
+    const folder = await newFolder("Wrong size");
+    const text = Buffer.from("same content, wrong size on record");
+    const good = await upload("good.txt", text, folder.id);
+    const id = oldDuplicate({ ...good, size: 5, telegramMessageId: 999_999 }, "wrong-size", folder.id);
+
+    assert.equal(await statusOf(id), "missing");
+    assert.equal((await repairFile(id)).repaired, true);
+    assert.equal(db.file.find((f) => f.id === id).size, text.length);
+    assert.ok((await read(id)).equals(text));
+});
+
 test("a file with only some of its parts recorded is never served as complete", async () => {
     const file = await upload("partial.bin", largeFile(6));
     db.fileChunk = db.fileChunk.filter((c) => c.fileId !== file.id || c.chunkIndex === 0);
@@ -118,17 +144,23 @@ test("a file deleted in Telegram is missing, not damaged", async () => {
     await assert.rejects(read(file.id), /no longer in Telegram/);
 });
 
-test("a text file stored as .gz by an older version gets its name and content back", async () => {
-    const folder = await newFolder("Compressed");
-    const text = Buffer.from("# Notes\n".repeat(200));
+/** A text file as older versions stored it: as .gz, with the details of the uploaded file in the upload's plan. */
+async function oldCompressedFile(folderId: string, text: Buffer) {
     const packed = zlib.gzipSync(text);
-    const file = await upload("README.md.gz", packed, folder.id);
+    const file = await upload("README.md.gz", packed, folderId);
     const session = db.uploadSession.find((s) => s.fileId === file.id);
     session.plan = {
         ...session.plan,
         compression: { algorithm: "gzip" },
         originalMetadata: { name: "README.md", size: text.length, mimeType: "text/markdown", checksum: await blake3(text) },
     };
+    return { file, packed, plan: session.plan };
+}
+
+test("a text file stored as .gz by an older version gets its name and content back", async () => {
+    const folder = await newFolder("Compressed");
+    const text = Buffer.from("# Notes\n".repeat(200));
+    const { file, packed } = await oldCompressedFile(folder.id, text);
 
     assert.equal(await statusOf(file.id), "compressed");
     assert.equal((await repairFile(file.id)).repaired, true);
@@ -136,6 +168,29 @@ test("a text file stored as .gz by an older version gets its name and content ba
     assert.equal(db.file.find((f) => f.id === file.id).name, "README.md");
     assert.ok((await read(file.id)).equals(text));
     assert.ok(![...channelOf(folder).values()].some((message) => message.equals(packed)), "the .gz message is removed");
+});
+
+test("a damaged .gz file is repaired even after the only good copy was unpacked", async () => {
+    const [folder, other] = [await newFolder("Unpacked first"), await newFolder("Damaged duplicate")];
+    const text = Buffer.from("# Order\n".repeat(300));
+    const { file, plan } = await oldCompressedFile(folder.id, text);
+    const duplicates = [folder, other].map(({ id }) => {
+        const duplicate = oldDuplicate(db.file.find((f) => f.id === file.id), `packed-${id}`, id);
+        db.uploadSession.find((s) => s.fileId === duplicate).plan = plan;
+        return duplicate;
+    });
+
+    assert.equal((await repairFile(file.id)).repaired, true);
+    // Only the original is unpacked now. Lose the .gz message as well, so nothing else holds the content.
+    for (const id of duplicates) {
+        const record = db.file.find((f) => f.id === id);
+        record.telegramMessageId = 999_999;
+        assert.equal(await statusOf(id), "missing");
+        assert.equal((await repairFile(id)).repaired, true);
+        assert.equal(await statusOf(id, true), "ok");
+        assert.equal(record.name, "README.md");
+        assert.ok((await read(id)).equals(text));
+    }
 });
 
 test("a .gz file the user made is left alone", async () => {
