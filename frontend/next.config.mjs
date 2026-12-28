@@ -6,7 +6,11 @@ const isWebsite = process.env.VERCEL_PROJECT_PRODUCTION_URL === "fylo-vert-six.v
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactCompiler: true,
-  env: { NEXT_PUBLIC_WEBSITE_ONLY: isWebsite ? "1" : "" },
+  env: {
+    NEXT_PUBLIC_WEBSITE_ONLY: isWebsite ? "1" : "",
+    // Whatever the hosting settings say: files must never be offered here from a server somebody else may own by now
+    ...(isWebsite && { NEXT_PUBLIC_API_URL: "/api" }),
+  },
   redirects: async () =>
     isWebsite
       ? [{ source: "/:page(dashboard|files|folders|search|settings|shares)/:rest*", destination: "/", permanent: false }]

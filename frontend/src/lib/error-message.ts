@@ -10,6 +10,7 @@ export function errorMessage(error: unknown): string {
   const { response, code, request } = (error ?? {}) as RequestError;
   if (typeof response?.data?.error === "string") return response.data.error;
   if (response?.status === 413) return "This is larger than the server accepts.";
+  if (response?.status === 404) return "There is nothing at this address.";
   if (response) return `The server answered with an error (${response.status}).`;
   if (code === "ECONNABORTED" || code === "ETIMEDOUT") return "The server took too long to answer.";
   if (request) return "Can't reach the Fylo server.";
