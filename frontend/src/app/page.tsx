@@ -6,6 +6,8 @@ import { Logo } from "@/components/logo";
 import { setTheme, useTheme } from "@/lib/theme";
 
 const SOURCE_URL = "https://github.com/decent-coder-1507/fylo";
+const SETUP_URL = `${SOURCE_URL}#getting-started`;
+const isWebsiteOnly = Boolean(process.env.NEXT_PUBLIC_WEBSITE_ONLY);
 
 const steps = [
   {
@@ -70,10 +72,10 @@ export default function LandingPage() {
               {isDark ? <Sun aria-hidden className="w-4 h-4" /> : <Moon aria-hidden className="w-4 h-4" />}
             </button>
             <Link
-              href="/dashboard"
+              href={isWebsiteOnly ? SOURCE_URL : "/dashboard"}
               className="h-10 px-4 rounded-control border border-edge hover:bg-sunken text-sm font-medium flex items-center transition-colors"
             >
-              Open Fylo
+              {isWebsiteOnly ? "GitHub" : "Open Fylo"}
             </Link>
           </div>
         </div>
@@ -91,18 +93,20 @@ export default function LandingPage() {
             </p>
             <div className="flex flex-wrap gap-3">
               <Link
-                href="/dashboard"
+                href={isWebsiteOnly ? SETUP_URL : "/dashboard"}
                 className="h-12 px-6 rounded-control bg-ink hover:bg-ink-2 text-bg font-medium flex items-center gap-2 transition-colors"
               >
-                Open your vault
+                {isWebsiteOnly ? "Set up your own" : "Open your vault"}
                 <ArrowRight aria-hidden className="w-4 h-4" />
               </Link>
-              <a
-                href={`${SOURCE_URL}#readme`}
-                className="h-12 px-6 rounded-control border border-edge hover:bg-sunken font-medium flex items-center transition-colors"
-              >
-                Set up your own
-              </a>
+              {!isWebsiteOnly && (
+                <a
+                  href={SETUP_URL}
+                  className="h-12 px-6 rounded-control border border-edge hover:bg-sunken font-medium flex items-center transition-colors"
+                >
+                  Set up your own
+                </a>
+              )}
             </div>
           </div>
 
