@@ -36,6 +36,9 @@ export async function sendWithBotApi(inputs: Inputs, file: BuildFile, caption: s
             await sleep(wait * 1000);
             continue;
         }
+        if (!answer || response.status >= 500) {
+            throw new Error(`Telegram gave no clear answer for ${file.name} (HTTP ${response.status}). Check the chat before running this again.`);
+        }
         throw new Error(`Telegram did not accept ${file.name}: ${explain(response.status, answer?.description)}`);
     }
 }

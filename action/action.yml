@@ -14,7 +14,7 @@ inputs:
   topic-id:
     description: Topic to post in, for groups with topics
   message:
-    description: Text shown with the build. The first line of the commit message is used if this is empty.
+    description: Text shown with the build. If this is empty, it is the release name, pull request title or first line of the commit message. Scheduled and manual runs have none of these.
   api-id:
     description: Only for files over 50 MB. From https://my.telegram.org
   api-hash:

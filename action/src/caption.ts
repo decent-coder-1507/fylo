@@ -21,15 +21,17 @@ function shorten(text: string, limit: number): string {
 export function describeBuild(env: Env, event: any, message: string): Build {
     const repository = env.GITHUB_REPOSITORY ?? "";
     const repositoryUrl = `${env.GITHUB_SERVER_URL ?? "https://github.com"}/${repository}`;
+    // Started by another workflow: GITHUB_SHA is then the newest commit of the default branch, not the one that was built
+    const built = event?.workflow_run;
     // For a pull request GITHUB_SHA is a temporary merge commit that nobody can look up
-    const commit: string = event?.pull_request?.head?.sha ?? env.GITHUB_SHA ?? "";
-    const ref = event?.pull_request ? `#${event.pull_request.number}` : env.GITHUB_REF_NAME ?? "";
+    const commit: string = event?.pull_request?.head?.sha ?? built?.head_sha ?? env.GITHUB_SHA ?? "";
+    const ref = event?.pull_request ? `#${event.pull_request.number}` : built?.head_branch ?? env.GITHUB_REF_NAME ?? "";
 
     const links = [];
     if (commit) links.push({ label: commit.slice(0, 7), url: `${repositoryUrl}/commit/${commit}` });
     if (env.GITHUB_RUN_ID) links.push({ label: "Build log", url: `${repositoryUrl}/actions/runs/${env.GITHUB_RUN_ID}` });
 
-    const fallback: string = event?.release?.name || event?.pull_request?.title || event?.head_commit?.message || "";
+    const fallback: string = event?.release?.name || event?.pull_request?.title || (event?.head_commit ?? built?.head_commit)?.message || "";
     return {
         title: `${repository.split("/").at(-1)} ${ref}`.trim(),
         text: message || fallback.split("\n")[0].trim(),

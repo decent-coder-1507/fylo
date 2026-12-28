@@ -1,6 +1,6 @@
 # Post builds to Telegram
 
-A GitHub Action that sends your APKs, or any other build files, to a Telegram channel, group or topic. Each post shows the version, commit, build log and SHA-256.
+A GitHub Action that sends your APKs, or any other build files, to a Telegram channel, group or topic. The first message shows the version, the commit and a link to the build log, and every file comes with its SHA-256.
 
 - Files up to **2 GB**. Up to 50 MB, a bot token is all you need.
 - All files are checked first. If one is missing, empty or too large, nothing is posted.
@@ -41,7 +41,7 @@ Telegram limits ordinary bots to 50 MB. To send more with the same bot, create a
 | `chat-id` | Required. `@my_channel`, or a number such as `-1001234567890` for a private chat |
 | `files` | Required. One path or pattern per line |
 | `topic-id` | Topic to post in, for groups with topics |
-| `message` | Text shown with the build. Otherwise the release name, pull request title or first line of the commit message |
+| `message` | Text shown with the build. Otherwise the release name, pull request title or first line of the commit message. Scheduled and manual runs have none of these |
 | `api-id`, `api-hash` | Only for files over 50 MB |
 
 | Output | Meaning |

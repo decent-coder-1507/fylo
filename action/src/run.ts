@@ -28,14 +28,15 @@ export async function run(env: Env, { server, connect = connectForLargeFiles }: 
             const caption = makeCaption(index === 0 ? build : null, file.sha256);
             const id = file.size > BOT_API_LIMIT ? await large!.send(file, caption) : await sendWithBotApi(inputs, file, caption, server);
             messageIds.push(id);
-            console.log(`Sent ${file.name} (${(file.size / 1_000_000).toFixed(1)} MB)`);
+            // A line break in a name could start a line that GitHub reads as a command
+            console.log(`Sent ${file.name.replace(/[\r\n]/g, " ")} (${(file.size / 1_000_000).toFixed(1)} MB)`);
         }
     } finally {
-        await large?.close();
         // Also after an error, so a later step can find what was posted
         if (env.GITHUB_OUTPUT && messageIds.length > 0) {
             fs.appendFileSync(env.GITHUB_OUTPUT, `message-ids=${JSON.stringify(messageIds)}\nmessage-url=${messageUrl(inputs.chatId, messageIds[0])}\n`);
         }
+        await large?.close();
     }
     return messageIds;
 }

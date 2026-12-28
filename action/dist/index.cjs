@@ -25162,7 +25162,7 @@ async function sendWithBotApi(inputs, file, caption, server = "https://api.teleg
       console.log(`Telegram asks to wait ${wait} seconds.`), await (0, import_promises.setTimeout)(wait * 1e3);
       continue;
     }
-    throw new Error(`Telegram did not accept ${file.name}: ${explain(response.status, answer?.description)}`);
+    throw !answer || response.status >= 500 ? new Error(`Telegram gave no clear answer for ${file.name} (HTTP ${response.status}). Check the chat before running this again.`) : new Error(`Telegram did not accept ${file.name}: ${explain(response.status, answer?.description)}`);
   }
 }
 function explain(status, description = `HTTP ${status}`) {
@@ -25175,9 +25175,9 @@ function shorten(text, limit) {
   return text.length <= limit ? text : text.slice(0, Math.max(0, limit - 1)).replace(/[\uD800-\uDBFF]$/, "") + "\u2026";
 }
 function describeBuild(env, event, message) {
-  let repository = env.GITHUB_REPOSITORY ?? "", repositoryUrl = `${env.GITHUB_SERVER_URL ?? "https://github.com"}/${repository}`, commit = event?.pull_request?.head?.sha ?? env.GITHUB_SHA ?? "", ref = event?.pull_request ? `#${event.pull_request.number}` : env.GITHUB_REF_NAME ?? "", links = [];
+  let repository = env.GITHUB_REPOSITORY ?? "", repositoryUrl = `${env.GITHUB_SERVER_URL ?? "https://github.com"}/${repository}`, built = event?.workflow_run, commit = event?.pull_request?.head?.sha ?? built?.head_sha ?? env.GITHUB_SHA ?? "", ref = event?.pull_request ? `#${event.pull_request.number}` : built?.head_branch ?? env.GITHUB_REF_NAME ?? "", links = [];
   commit && links.push({ label: commit.slice(0, 7), url: `${repositoryUrl}/commit/${commit}` }), env.GITHUB_RUN_ID && links.push({ label: "Build log", url: `${repositoryUrl}/actions/runs/${env.GITHUB_RUN_ID}` });
-  let fallback = event?.release?.name || event?.pull_request?.title || event?.head_commit?.message || "";
+  let fallback = event?.release?.name || event?.pull_request?.title || (event?.head_commit ?? built?.head_commit)?.message || "";
   return {
     title: `${repository.split("/").at(-1)} ${ref}`.trim(),
     text: message || fallback.split(`
@@ -25251,20 +25251,36 @@ function readInputs(env) {
 }
 
 // src/mtproto.ts
-var import_telegram = __toESM(require_telegram(), 1), import_uploads = __toESM(require_uploads(), 1), import_Logger = __toESM(require_Logger(), 1), import_sessions = __toESM(require_sessions(), 1), UPLOADS_AT_ONCE = 4;
+var import_telegram = __toESM(require_telegram(), 1), import_uploads = __toESM(require_uploads(), 1), import_Logger = __toESM(require_Logger(), 1), import_sessions = __toESM(require_sessions(), 1), UPLOADS_AT_ONCE = 4, SIGN_IN_LIMIT_MS = 6e4, STALL_LIMIT_MS = 5 * 6e4, SIGN_OUT_LIMIT_MS = 1e4;
+async function withLimit(limitMs, message, work) {
+  let timer;
+  try {
+    return await new Promise((resolve, reject) => {
+      let progress = () => {
+        clearTimeout(timer), timer = setTimeout(() => reject(new Error(message)), limitMs);
+      };
+      progress(), work(progress).then(resolve, reject);
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 async function connectForLargeFiles(inputs) {
   let client = new import_telegram.TelegramClient(new import_sessions.StringSession(""), inputs.apiId, inputs.apiHash, {
     connectionRetries: 5,
     baseLogger: new import_Logger.Logger(import_Logger.LogLevel.ERROR)
   });
   try {
-    await client.start({ botAuthToken: inputs.botToken });
+    await withLimit(SIGN_IN_LIMIT_MS, "Telegram did not answer while signing in. Nothing was posted.", async () => {
+      if (!await client.connect()) throw new Error("Could not connect to Telegram. Nothing was posted.");
+      await client.start({ botAuthToken: inputs.botToken });
+    });
   } catch (error) {
     throw await client.destroy().catch(() => {
     }), error;
   }
   return {
-    async send(file, caption) {
+    send: (file, caption) => withLimit(STALL_LIMIT_MS, `Telegram stopped answering while sending ${file.name}. Check the chat before running this again.`, async (progress) => {
       let chat = await client.getInputEntity(inputs.chatId.startsWith("@") ? inputs.chatId : Number(inputs.chatId));
       return (await client.sendFile(chat, {
         file: new import_uploads.CustomFile(file.name, file.size, file.path),
@@ -25272,13 +25288,15 @@ async function connectForLargeFiles(inputs) {
         parseMode: "html",
         forceDocument: !0,
         workers: UPLOADS_AT_ONCE,
-        replyTo: inputs.topicId
+        replyTo: inputs.topicId,
+        progressCallback: progress
       })).id;
-    },
+    }),
     // Each run signs in again, so the sign-in is removed instead of piling up
     async close() {
-      await client.invoke(new import_telegram.Api.auth.LogOut()).catch(() => {
-      }), await client.destroy().catch(() => {
+      await withLimit(SIGN_OUT_LIMIT_MS, "", async () => {
+        await client.invoke(new import_telegram.Api.auth.LogOut()), await client.destroy();
+      }).catch(() => {
       });
     }
   };
@@ -25294,17 +25312,18 @@ async function run(env, { server, connect = connectForLargeFiles } = {}) {
     files.some(({ size }) => size > BOT_API_LIMIT) && (large = await connect(inputs));
     for (let [index, file] of files.entries()) {
       let caption = makeCaption(index === 0 ? build : null, file.sha256), id = file.size > BOT_API_LIMIT ? await large.send(file, caption) : await sendWithBotApi(inputs, file, caption, server);
-      messageIds.push(id), console.log(`Sent ${file.name} (${(file.size / 1e6).toFixed(1)} MB)`);
+      messageIds.push(id), console.log(`Sent ${file.name.replace(/[\r\n]/g, " ")} (${(file.size / 1e6).toFixed(1)} MB)`);
     }
   } finally {
-    await large?.close(), env.GITHUB_OUTPUT && messageIds.length > 0 && import_node_fs3.default.appendFileSync(env.GITHUB_OUTPUT, `message-ids=${JSON.stringify(messageIds)}
+    env.GITHUB_OUTPUT && messageIds.length > 0 && import_node_fs3.default.appendFileSync(env.GITHUB_OUTPUT, `message-ids=${JSON.stringify(messageIds)}
 message-url=${messageUrl(inputs.chatId, messageIds[0])}
-`);
+`), await large?.close();
   }
   return messageIds;
 }
 
 // src/index.ts
+process.exitCode = 1;
 run(process.env).then(
   () => process.exit(0),
   // The Telegram library can keep a timer running

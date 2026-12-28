@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -90,7 +90,7 @@ test("files over 50 MB take the other way, in the same order", async () => {
     const large: string[] = [];
     let closed = 0;
     const connect = async () => ({ send: async ({ name }: { name: string }) => (large.push(name), 555), close: async () => { closed++; } });
-    const ids = await run(environment({ "INPUT_API-ID": "1", "INPUT_API-HASH": "h" }), { server: address, connect });
+    const ids = await run(environment({ "INPUT_API-ID": "1", "INPUT_API-HASH": "test-hash" }), { server: address, connect });
     assert.deepEqual(ids, [101, 555]);
     assert.deepEqual(large, ["big.apk"]);
     assert.equal(closed, 1);
@@ -119,6 +119,38 @@ test("keeps the IDs of what was posted when a later file fails", async () => {
     assert.match(fs.readFileSync(path.join(folder, "output"), "utf8"), /message-ids=\[5\]/);
 });
 
+test("an unclear answer says that the file may have been posted", async () => {
+    write("out/a.apk");
+    answers = [fail(502, {}), (response) => response.end('{"ok":true,"resu')];
+    await assert.rejects(run(environment(), { server: address }), /HTTP 502.*Check the chat/);
+    await assert.rejects(run(environment(), { server: address }), /Check the chat/);
+    assert.equal(received.length, 2);
+});
+
+test("saves the IDs before signing out, because that can fail", async () => {
+    write("out/big.apk", "x");
+    fs.truncateSync(path.join(folder, "out/big.apk"), 50_000_001);
+    let saved = "";
+    const connect = async () => ({ send: async () => 9, close: async () => { saved = fs.readFileSync(path.join(folder, "output"), "utf8"); } });
+    await run(environment({ "INPUT_API-ID": "1", "INPUT_API-HASH": "test-hash" }), { server: address, connect });
+    assert.match(saved, /message-ids=\[9\]/);
+});
+
+test("the built action fails when Telegram can't be reached for a large file", async () => {
+    write("out/big.apk", "x");
+    fs.truncateSync(path.join(folder, "out/big.apk"), 50_000_001);
+    const offline = path.join(root, "offline.cjs");
+    fs.writeFileSync(offline, `require("net").Socket.prototype.connect = function () { process.nextTick(() => this.destroy(new Error("offline"))); return this; };`);
+
+    const { code, stdout } = await new Promise<{ code: any; stdout: string }>((resolve) => {
+        execFile(process.execPath, ["--require", offline, path.join(import.meta.dirname, "../dist/index.cjs")], {
+            env: { ...process.env, ...environment({ "INPUT_API-ID": "1", "INPUT_API-HASH": "test-hash" }) }, timeout: 90_000,
+        }, (error, stdout) => resolve({ code: error?.code ?? 0, stdout }));
+    });
+    assert.equal(code, 1, stdout);
+    assert.match(stdout, /::error::.*(Could not connect|did not answer).*Nothing was posted/);
+});
+
 test("rejects wrong settings", () => {
     assert.throws(() => readInputs(environment({ "INPUT_BOT-TOKEN": "" })), /from a fork/);
     assert.throws(() => readInputs(environment({ "INPUT_CHAT-ID": "my channel" })), /chat-id/);
@@ -140,6 +172,14 @@ test("pull requests show their number, title and real commit", () => {
     assert.equal(build.title, "app #12");
     assert.equal(build.text, "Fix login");
     assert.equal(build.links[0].label, "1111111");
+});
+
+test("a run started by another workflow shows the commit that one built", () => {
+    const event = { workflow_run: { head_sha: "2222222333", head_branch: "release", head_commit: { message: "Ship it\n\ndetails" } } };
+    const build = describeBuild(environment(), event, "");
+    assert.equal(build.title, "app release");
+    assert.equal(build.text, "Ship it");
+    assert.equal(build.links[0].label, "2222222");
 });
 
 test("links to messages", () => {
