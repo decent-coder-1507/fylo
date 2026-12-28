@@ -147,7 +147,7 @@ function DeleteFilesDialog({ files, onClose, onDeleted }: DeleteFilesDialogProps
     }
     if (deleted.length) {
       onDeleted?.(deleted, isStopped.current);
-      void forgetDeleted(queryClient, "file", deleted);
+      void forgetDeleted(queryClient, "file", deleted, { isLeaving: !isStopped.current });
     }
   };
 

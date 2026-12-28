@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { closeDialog, Dialog, DialogActions } from "@/components/ui/dialog";
@@ -10,7 +10,7 @@ import { Field } from "@/components/ui/field";
 import { createFolder, deleteFolder, renameFolder } from "@/lib/api";
 import { errorMessage } from "@/lib/error-message";
 import { count } from "@/lib/format";
-import { forgetDeleted, useListMutation } from "@/lib/queries";
+import { forgetDeleted, refreshLists, useListMutation } from "@/lib/queries";
 
 const MAX_NAME = 128; // Telegram's limit for the name of a channel
 
@@ -83,19 +83,23 @@ export function DeleteFolderDialog({ folder, fileCount, onClose }: DeleteFolderD
   const [typed, setTyped] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const queryClient = useQueryClient();
-  const remove = useListMutation(() => deleteFolder(folder.id));
+  const remove = useMutation({
+    mutationFn: () => deleteFolder(folder.id),
+    // These also run when the dialog was closed in the meantime. Callbacks given to mutate() don't.
+    onSuccess: () => {
+      toast(`Deleted the folder ${folder.name}`);
+      if (window.location.pathname === `/folders/${folder.id}`) router.push("/folders");
+      void forgetDeleted(queryClient, "folder", [folder.id], { isLeaving: true });
+    },
+    onSettled: (_, error) => refreshLists(queryClient, error ? undefined : folder.id),
+  });
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     if (typed.trim() !== folder.name) return setProblem("This is not the folder's name.");
     setProblem(null);
     remove.mutate(undefined, {
-      onSuccess: () => {
-        toast(`Deleted the folder ${folder.name}`);
-        onClose();
-        router.push("/folders");
-        void forgetDeleted(queryClient, "folder", [folder.id]);
-      },
+      onSuccess: onClose,
       onError: (error) => setProblem(errorMessage(error)),
     });
   };

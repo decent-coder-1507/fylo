@@ -39,3 +39,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# "next dev" writes this file again each time it starts
+/AGENTS.md

@@ -38,7 +38,8 @@ export function Dialog({ title, onClosing, onClose, children }: DialogProps) {
       aria-labelledby={titleId}
       className="dialog"
       onClose={(event) => {
-        if (event.target !== ref.current) return;
+        // During development, React closes and opens it once more, and this event then arrives late
+        if (event.target !== ref.current || ref.current.open) return;
         onClosing?.();
         setTimeout(() => !ref.current?.open && onClose(), CLOSING_MS);
       }}

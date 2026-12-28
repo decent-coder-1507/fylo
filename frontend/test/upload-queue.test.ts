@@ -127,6 +127,19 @@ test("uploads that never started are remembered too, and many can be chosen agai
   assert.equal(statuses().length, 5);
 });
 
+test("a file is never stored under the name of another one that looks the same", async () => {
+  const { queue, sent } = setUp();
+  const old = (path: string): Upload => ({ key: path, path, size: 4, lastModified: 1, folderId: null, folderName: "", status: "waiting", progress: 0 });
+  await queue.restore([old("arm64/sha.txt"), old("x86/sha.txt"), old("x86/other.txt")]);
+  assert.equal(queue.resumeWithMany([file(4, "sha.txt"), file(4, "other.txt")]), 1);
+  const [arm, x86] = queue.store.getState().uploads;
+  await queue.resumeWith(arm.key, file(4, "sha.txt"));
+  for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(queue.store.getState().uploads.map(({ status }) => status), ["interrupted", "interrupted", "done"]);
+  assert.match(x86.note!, /can't tell/);
+  assert.deepEqual(sent, []);
+});
+
 test("a small file can only go on with the same file", async () => {
   const { queue, only, reach } = setUp();
   const old: Upload = { key: "x", path: "docs/report.txt", size: 4, lastModified: 1, folderId: null, folderName: "", status: "failed", progress: 0 };

@@ -17,6 +17,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
           mutations: { networkMode: "always" },
           queries: {
             networkMode: "always",
+            refetchOnReconnect: true, // Otherwise "always" turns it off
             staleTime: 30_000,
             // Asking again only helps when the server or the connection had a problem
             retry: (failures, error) => failures < 1 && !(isAxiosError(error) && (error.response?.status ?? 500) < 500),

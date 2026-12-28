@@ -124,6 +124,7 @@ New in the CLI: `fylo folders`, `download`, `restore`, `doctor` (with `--deep` a
 | Cancelling a large upload could leave a part in Telegram | The part is now deleted |
 | `doctor` stopped when a channel had been deleted in Telegram | It now reports the files in it as missing and goes on |
 | The Android action reported success when a file could not be sent | The step now fails |
+| A file chosen again could be stored under the name of another one with the same name, size and date | Fylo now says that it can't tell them apart, and asks to add the file again |
 | The Docker container could not be reached from outside | It now listens on the published port, and CI checks that |
 
 ### Tested on a real Telegram account

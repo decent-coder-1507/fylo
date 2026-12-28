@@ -85,6 +85,17 @@ const mayPass = (error: unknown) => {
 const isSameFile = (upload: Upload, file: File) =>
   file.name === upload.path.split("/").at(-1) && file.lastModified === upload.lastModified;
 
+/** Another file in the list looks the same, such as arm64/sha.txt and x86/sha.txt with equal sizes and dates. */
+const hasLookalike = (upload: Upload, all: Upload[]) =>
+  all.some((other) =>
+    other.path !== upload.path &&
+    other.path.split("/").at(-1) === upload.path.split("/").at(-1) &&
+    other.size === upload.size &&
+    other.lastModified === upload.lastModified,
+  );
+
+const LOOKALIKE = "Fylo can't tell this file from another one with the same name, size and date. To store it, cancel this upload and add the file again.";
+
 export function createUploadQueue(transport: UploadTransport) {
   const store = createStore<{ uploads: Upload[] }>(() => ({ uploads: [] }));
   const files = new Map<string, File>();
@@ -259,6 +270,7 @@ export function createUploadQueue(transport: UploadTransport) {
       if (!upload.checksum && !isSameFile(upload, file)) {
         return update(key, { note: "This is a different file, or it was changed. To store it, cancel this upload and add the file again." });
       }
+      if (!upload.checksum && hasLookalike(upload, store.getState().uploads)) return update(key, { note: LOOKALIKE });
       if (upload.checksum) {
         update(key, { status: "checking", progress: 0, note: undefined });
         const checksum = await transport
@@ -280,6 +292,11 @@ export function createUploadQueue(transport: UploadTransport) {
       for (const upload of store.getState().uploads.filter(({ status }) => status === "interrupted")) {
         const index = left.findIndex((file) => file.size === upload.size && isSameFile(upload, file));
         if (index < 0) continue;
+        if (hasLookalike(upload, store.getState().uploads)) {
+          // The content of a large file is compared, but only when it was chosen for one upload
+          update(upload.key, { note: upload.checksum ? "Other files look the same. Choose this one by itself." : LOOKALIKE });
+          continue;
+        }
         found++;
         void queue.resumeWith(upload.key, left.splice(index, 1)[0]);
       }

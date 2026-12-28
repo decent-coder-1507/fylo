@@ -9,22 +9,25 @@ export const useStatus = () =>
   useQuery({ queryKey: ["status"], queryFn: api.getStatus, refetchInterval: 10_000, staleTime: 5_000, retry: false });
 
 /** Everything that lists files or folders. Other keys, such as previews, don't change when a file is added. */
-export const refreshLists = (queryClient: QueryClient) =>
+export const refreshLists = (queryClient: QueryClient, deletedFolder?: string) =>
   Promise.all(
     ["folders", "folder", "entries", "overview", "search", "shares"].map((key) =>
-      queryClient.invalidateQueries({ queryKey: [key] }),
+      queryClient.invalidateQueries({ queryKey: [key], predicate: ({ queryKey }) => !deletedFolder || queryKey[1] !== deletedFolder }),
     ),
   );
 
 const FILE_KEYS = ["file", "preview", "text", "made-image", "inline-url"];
 const FOLDER_KEYS = ["folder", "entries"];
 
-/** Forgets what was deleted, so that going back doesn't show it again. What is on screen asks the server once more. */
-export async function forgetDeleted(queryClient: QueryClient, kind: "file" | "folder", ids: string[]) {
+/**
+ * Forgets what was deleted, so that going back doesn't show it again. What is still on screen asks the server
+ * once more, unless that page is about to be left: it would say "doesn't exist" for a moment.
+ */
+export async function forgetDeleted(queryClient: QueryClient, kind: "file" | "folder", ids: string[], { isLeaving }: { isLeaving: boolean }) {
   const keys = kind === "file" ? FILE_KEYS : FOLDER_KEYS;
   const isDeleted = ({ queryKey }: { queryKey: readonly unknown[] }) => keys.includes(queryKey[0] as string) && ids.includes(queryKey[1] as string);
   queryClient.removeQueries({ predicate: isDeleted, type: "inactive" });
-  await queryClient.invalidateQueries({ predicate: isDeleted });
+  await queryClient.invalidateQueries({ predicate: isDeleted, refetchType: isLeaving ? "none" : "active" });
 }
 
 /** Uploads from the command line change the server's revision, which refreshes what is on screen. */
@@ -99,7 +102,8 @@ export function useSearch(query: string, { all = false, folderId }: { all?: bool
   return {
     isLongEnough,
     byName,
-    similar: meaning.data?.files.filter(({ id, searchScore }) => searchScore < 1 && !known.has(id)) ?? [],
+    // Until the slower search has caught up, its matches belong to an earlier text
+    similar: (slowQuery === query ? meaning.data?.files : undefined)?.filter(({ id, searchScore }) => searchScore < 1 && !known.has(id)) ?? [],
     isLimited: byName.length >= limit,
     isLoading: names.isPending,
     /** These are still the matches of an earlier text */

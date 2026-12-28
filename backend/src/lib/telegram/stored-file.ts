@@ -1,5 +1,6 @@
 import { Api } from "telegram";
 import bigInt from "big-integer";
+import prisma from "../db/prisma";
 import { client } from "./client";
 import { downloadContent } from "./download";
 import { withStallLimit } from "./requests";
@@ -8,6 +9,7 @@ import { withStallLimit } from "./requests";
 export interface StoredFile {
     name: string;
     size: number | null;
+    checksum?: string | null;
     telegramMessageId: number;
     isChunked: boolean;
     folder?: { telegramId: bigint; accessHash: string | null } | null;
@@ -88,6 +90,17 @@ function isReencodedCopy(message: any, file: StoredFile): boolean {
 }
 
 /**
+ * Older versions gave a picture that was uploaded again a second record of the same message, perhaps much later.
+ * It can be shown if another record of the same content was made when the message was sent.
+ * This is only for reading. What may be deleted is decided by isReencodedCopy alone.
+ */
+async function isLaterRecordOfCopy(message: any, file: StoredFile): Promise<boolean> {
+    if (file.folder || !file.checksum || !isImageName(file.name)) return false;
+    const records = await prisma.file.findMany({ where: { folderId: null, telegramMessageId: message.id, checksum: file.checksum } });
+    return records.some((record) => isReencodedCopy(message, record));
+}
+
+/**
  * The messages that are this file's own: in its chat, and with the recorded size.
  * Only these may be deleted. Records from older versions can hold another chat's message ID, and outside
  * channels Telegram deletes by ID across the whole account, so a wrong one would hit a private conversation.
@@ -151,7 +164,7 @@ export async function* readStoredFile(file: StoredFile, range?: { start: number;
         }
 
         // Older versions let Telegram re-encode images. That copy is all there is, so still show it.
-        const reencoded = isPhoto(message) && isReencodedCopy(message, file);
+        const reencoded = isPhoto(message) && (isReencodedCopy(message, file) || await isLaterRecordOfCopy(message, file));
         if (isPhoto(message) && !reencoded) {
             throw new StoredFileError(`The record of "${file.name}" points at another picture. Run "fylo doctor" to check it.`);
         }

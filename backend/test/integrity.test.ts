@@ -7,6 +7,7 @@ import { db, install, photos, tg } from "./fakes.ts";
 import { largeFile, newFolder, read, upload } from "./helpers.ts";
 
 const { checkFiles, repairFile } = await import("../src/modules/files/files.integrity.ts");
+const { findOwnMessages } = await import("../src/lib/telegram/stored-file.ts");
 
 const channelOf = (folder: any) => tg.get(String(folder.telegramId))!;
 const statusOf = async (id: string, deep = false) => (await checkFiles([id], deep))[0].status;
@@ -251,6 +252,22 @@ test("a record that points at a message without a file, or at another picture, i
     } finally {
         client.getMessages = getMessages;
     }
+});
+
+test("a second, later record of a re-encoded picture can be read, but is not a reason to delete it", async () => {
+    const first = await upload("dog.png", Buffer.from("my dog"));
+    const stored = db.file.find((f) => f.id === first.id);
+    const later = { ...stored, id: "later", createdAt: new Date(Date.now() + 86_400_000) };
+    const unrelated = { ...later, id: "unrelated", checksum: "of something else" };
+    db.file.push(later, unrelated);
+    const reencoded = Buffer.from("re-encoded dog");
+    photos.add(reencoded);
+    tg.get("me")!.set(first.telegramMessageId, reencoded);
+
+    assert.ok((await read("later")).equals(reencoded));
+    await assert.rejects(read("unrelated"), /points at another picture/);
+    assert.deepEqual(await findOwnMessages(later), []);
+    assert.deepEqual(await findOwnMessages(stored), [first.telegramMessageId]);
 });
 
 test("a .gz file the user made is left alone", async () => {
