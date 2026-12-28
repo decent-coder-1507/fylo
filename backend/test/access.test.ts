@@ -24,7 +24,7 @@ const protectedRoutes = [
     ["POST", "/auth/submit-password"], ["POST", "/auth/logout"],
     ["GET", "/files"], ["GET", "/files/search?query=x"], ["GET", "/files/1/download"], ["DELETE", "/files/1"],
     ["GET", "/files/1"], ["POST", "/files/check"], ["POST", "/files/1/repair"], ["GET", "/index"], ["POST", "/index"],
-    ["GET", "/files/1/preview"], ["GET", "/files/1/preview/thumbnail"], ["GET", "/files/1/preview/content"],
+    ["GET", "/files/1/preview"], ["GET", "/files/1/preview/thumbnail"], ["GET", "/files/1/preview/content"], ["POST", "/files/1/preview/retry"],
     ["POST", "/files/upload"], ["POST", "/uploads"], ["POST", "/uploads/sessions"], ["GET", "/uploads/sessions"],
     ["GET", "/folders"], ["POST", "/folders"], ["DELETE", "/folders/1"],
     ["GET", "/artifacts/projects"], ["GET", "/artifacts/tags"], ["POST", "/ai/mock-process"], ["POST", "/chat"],

@@ -56,6 +56,22 @@ const pause = (method: "getMessages" | "sendFile" | "deleteMessages") => {
 };
 const pendingTempFiles = () => (fs.existsSync("uploads/tmp") ? fs.readdirSync("uploads/tmp") : []);
 
+test("cancelling while a part is on its way leaves nothing behind in Telegram", async () => {
+    const folder = await newFolder("Cancelled");
+    const data = largeFile(9);
+    const { id } = await startSession("cancelled.zip", data.length, folder.id);
+    await sendPart(id, 0, partsOf(data)[0]);
+    const before = messageCount();
+    const { reached, release } = pause("sendFile");
+    const late = sendPart(id, 1, partsOf(data)[1]);
+    await reached;
+    assert.equal((await api("DELETE", `/uploads/sessions/${id}`)).status, 200);
+    release();
+    assert.equal((await late).status, 404);
+    assert.equal(messageCount(), before - 1);
+    assert.equal(tg.get(String(folder.telegramId))?.size ?? 0, 0);
+});
+
 test("a large file arrives in parts, in any order and at the same time", async () => {
     const folder = await newFolder("Parts");
     const data = largeFile(1);

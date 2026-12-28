@@ -9,8 +9,6 @@ async function requireSignIn(): Promise<void> {
     if (!(await client.isUserAuthorized())) throw new HttpError(401, "Unauthorized: Telegram session is not connected.");
 }
 
-const isPrivateR2Url = (url: string) => url.includes("cloudflarestorage.com") && !process.env.R2_PUBLIC_URL_PREFIX;
-
 const isWebFriendlyImage = (fileName: string) =>
     ["png", "jpg", "jpeg", "gif", "svg", "webp"].includes(fileName.split(".").pop()?.toLowerCase() || "");
 
@@ -21,10 +19,8 @@ async function sendPreview(req: Request, res: Response, preview: Awaited<ReturnT
     const aiProcessing = await prisma.fileAiProcessing.findUnique({ where: { fileId: id }, omit: { extractedText: true } });
 
     const baseUrl = `${req.protocol}://${req.get("host")}/api/files/${id}`;
-    const addressOf = (url: string | null, route: string) => {
-        if (!url) return null;
-        return url.startsWith("http") && !isPrivateR2Url(url) ? url : `${baseUrl}/${route}`;
-    };
+    // Always this server, wherever the image is kept, so the page needs no access to other addresses
+    const addressOf = (url: string | null, route: string) => url && `${baseUrl}/${route}`;
     const original = isWebFriendlyImage(name) && preview.status === "COMPLETED" ? `${baseUrl}/download` : null;
 
     res.json({

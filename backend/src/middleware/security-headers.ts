@@ -1,18 +1,13 @@
 import { NextFunction, Request, Response } from "express";
-import { LocalStorageProvider } from "../modules/storage/local.provider";
-import { globalStorageProvider } from "../modules/storage/storage.factory";
-
-/** Previews kept with Cloudinary or R2 are loaded from there. Otherwise everything comes from this server. */
-const previewHosts = globalStorageProvider instanceof LocalStorageProvider ? "" : " https:";
 
 const POLICY = Object.entries({
     "default-src": "'self'",
     // Next.js puts small scripts and styles into its pages. The checksum of a large upload is made with WebAssembly.
     "script-src": "'self' 'unsafe-inline' 'wasm-unsafe-eval'",
     "style-src": "'self' 'unsafe-inline'",
-    "img-src": `'self' data: blob:${previewHosts}`,
+    "img-src": "'self' data: blob:",
     "media-src": "'self' blob:",
-    "connect-src": `'self'${previewHosts}`,
+    "connect-src": "'self'",
     "frame-src": "'self' blob:",
     "object-src": "'none'",
     "base-uri": "'none'",

@@ -12,7 +12,8 @@ import {
 import { 
     getFilePreviewController, 
     getFileThumbnailAssetController, 
-    getFilePreviewAssetController 
+    getFilePreviewAssetController,
+    retryFilePreviewController,
 } from "../previews/previews.controller";
 import uploadsRouter from "../uploads/uploads.routes";
 
@@ -32,6 +33,7 @@ router.delete("/:id", deleteFileController);
 
 // File Preview Routes
 router.get("/:id/preview", getFilePreviewController);
+router.post("/:id/preview/retry", retryFilePreviewController);
 router.get("/:id/preview/thumbnail", getFileThumbnailAssetController);
 router.get("/:id/preview/content", getFilePreviewAssetController);
 

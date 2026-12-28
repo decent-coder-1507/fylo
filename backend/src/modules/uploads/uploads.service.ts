@@ -246,15 +246,19 @@ export async function uploadChunk(sessionId: string, index: number, filePath: st
         }
 
         const folder = await requireFolder(session.folderId);
-        const completed: PlannedChunk = {
-            ...chunk, checksum, status: "completed",
-            telegramMessageId: await sendDocument(folder, partName(session.fileName, index), data),
-        };
+        const telegramMessageId = await sendDocument(folder, partName(session.fileName, index), data);
+        const completed: PlannedChunk = { ...chunk, checksum, status: "completed", telegramMessageId };
         // Parts can arrive at the same time, so change this one in the plan as it is now
         await withLock(`session:${sessionId}`, async () => {
             const plan = planOf(await requireSession(sessionId))!;
             const chunks = plan.chunks.map((other) => (other.index === index ? completed : other));
             await prisma.uploadSession.update({ where: { id: sessionId }, data: { status: "UPLOADING", plan: asJson({ ...plan, chunks }) } });
+        }).catch(async (error) => {
+            // The upload was cancelled while this part was on its way, so nothing would remember the message
+            if (error instanceof HttpError && error.status === 404) {
+                await withTelegramRetries(() => withStallLimit(() => client.deleteMessages(telegramPeer(folder), [telegramMessageId], { revoke: true })));
+            }
+            throw error;
         });
         return completed;
     });

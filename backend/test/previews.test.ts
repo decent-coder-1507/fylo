@@ -18,8 +18,8 @@ const app = (await import("../src/app.ts")).default;
 
 const server = app.listen(0, "127.0.0.1");
 await new Promise((resolve) => server.once("listening", resolve));
-const get = (url: string) =>
-    fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api${url}`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+const get = (url: string, method = "GET") =>
+    fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api${url}`, { method, headers: { Authorization: `Bearer ${TOKEN}` } });
 
 const drain = async () => {
     for (let i = 0; i < 50; i++) {
@@ -118,6 +118,20 @@ test("a preview that failed can be tried again, with all its attempts", async (t
     await drain();
     assert.equal((await preview(file.id)).status, "COMPLETED");
     await assert.rejects(retryPreview("missing"), { status: 404 });
+});
+
+test("the web app can start a failed preview again, and gets pictures from this server only", async () => {
+    const file = await upload("a.bmp", bmp(8, 8));
+    await prisma.filePreview.update({ where: { fileId: file.id }, data: { status: "FAILED", attempts: 3 } });
+    const response = await get(`/files/${file.id}/preview/retry`, "POST");
+    assert.deepEqual([response.status, (await response.json()).status], [200, "PENDING"]);
+
+    await prisma.filePreview.update({
+        where: { fileId: file.id }, data: { status: "COMPLETED", previewUrl: "https://pictures.example.com/a.webp", thumbnailUrl: "https://pictures.example.com/t.webp" },
+    });
+    const { previewUrl, thumbnailUrl } = await (await get(`/files/${file.id}/preview`)).json();
+    assert.ok(previewUrl.endsWith(`/api/files/${file.id}/preview/content`));
+    assert.ok(thumbnailUrl.endsWith(`/api/files/${file.id}/preview/thumbnail`));
 });
 
 test("a file's images are deleted with it, once no copy uses them", async () => {
