@@ -9,7 +9,7 @@ import { pg, prisma } from "./postgres.ts";
 
 const { TOKEN } = await import("./fakes.ts");
 const { upload } = await import("./helpers.ts");
-const { deleteFileService } = await import("../src/modules/files/files.service.ts");
+const { deleteFileForever } = await import("../src/modules/files/files.service.ts");
 const { nextPreview, removeOldDownloads } = await import("../src/modules/jobs/worker.ts");
 const { retryPreview } = await import("../src/modules/previews/previews.service.ts");
 const { globalProcessorRegistry } = await import("../src/modules/previews/processors/registry.ts");
@@ -142,9 +142,9 @@ test("a file's images are deleted with it, once no copy uses them", async () => 
     assert.equal((await preview(copy.id)).thumbnailUrl, (await preview(original.id)).thumbnailUrl);
     assert.equal(storedImages().length, 2);
 
-    await deleteFileService(original.id);
+    await deleteFileForever(original.id, {});
     assert.equal(storedImages().length, 2, "the copy still uses them");
-    await deleteFileService(copy.id);
+    await deleteFileForever(copy.id, {});
     assert.deepEqual(storedImages(), []);
 });
 
@@ -153,7 +153,7 @@ test("a file that is deleted while its preview is made leaves no images", async 
     const file = await upload("a.png", await imageOf("red").png().toBuffer());
     const processor = globalProcessorRegistry.getProcessor("image/png", "a.png")!;
     t.mock.method(processor, "process", async () => {
-        await deleteFileService(file.id);
+        await deleteFileForever(file.id, {});
         return { thumbnail: { buffer: Buffer.from("x"), mimeType: "image/jpeg" } };
     });
     await drain();

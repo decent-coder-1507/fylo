@@ -67,7 +67,7 @@ export const retryPreview = async (fileId: string) => {
 export const getOrCreateFilePreview = async (fileId: string) => {
     // 1. Verify that the file exists in the database
     const fileRecord = await prisma.file.findUnique({
-        where: { id: fileId }
+        where: { id: fileId, deletedAt: null }
     });
     if (!fileRecord) {
         throw new HttpError(404, "File not found");
@@ -244,7 +244,7 @@ export const getTextFileTypeInfo = (mimeType: string | null, fileName: string) =
 export const getTextPreviewContent = async (fileId: string) => {
     // 1. Verify file exists
     const fileRecord = await prisma.file.findUnique({
-        where: { id: fileId },
+        where: { id: fileId, deletedAt: null },
         include: withStorage
     });
     if (!fileRecord) {

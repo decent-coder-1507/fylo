@@ -34,7 +34,7 @@ async function findByWords(query: string, limit: number, folderId?: string): Pro
     const matches = await prisma.$queryRaw<Array<{ id: string }>>`
         SELECT f."id"
         FROM "File" f, lower(f."name") AS full_name, regexp_replace(lower(f."name"), '^.*/', '') AS base_name
-        WHERE concat_ws(' ', f."name", f."projectName", f."projectVersion", f."commitHash", f."branchName", f."buildEnv",
+        WHERE f."deletedAt" IS NULL AND concat_ws(' ', f."name", f."projectName", f."projectVersion", f."commitHash", f."branchName", f."buildEnv",
                 array_to_string(f."tags", ' ')) ILIKE ALL (${words}::text[])
           AND (${folderId ?? null}::text IS NULL OR f."folderId" = ${folderId ?? null})
         ORDER BY

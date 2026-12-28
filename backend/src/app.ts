@@ -16,6 +16,8 @@ import uploadsRoutes from "./modules/uploads/uploads.routes";
 import artifactsRoutes from "./modules/artifacts/artifacts.routes";
 import aiRoutes from "./modules/ai-processing/ai-processing.routes";
 import chatRoutes from "./modules/chat/chat.routes";
+import { backupLane } from "./modules/jobs/job-lane";
+import trashRoutes from "./modules/trash/trash.routes";
 import vaultIndexRoutes from "./modules/vault-index/vault-index.routes";
 
 // Patch BigInt serialization to prevent errors when returning DB objects
@@ -32,6 +34,11 @@ app.use(setSecurityHeaders);
 app.use(cors({ origin: [env.clientUrl, /^http:\/\/localhost:\d+$/].filter(Boolean) }));
 // For Docker and hosting services to see that the server is up
 app.get("/api/health", (_req, res) => { res.json({ ok: true }); });
+// Any change may be one that the backup of the index doesn't have yet
+app.use("/api", (req, res, next) => {
+    if (req.method !== "GET") res.on("finish", () => { if (res.statusCode < 400) backupLane.jobAdded(); });
+    next();
+});
 // Before the general parser, because it accepts much larger requests
 app.use("/api/index", requireAccess, vaultIndexRoutes);
 // Opening a share link is the only thing a visitor can do without the access token or a download ticket.
@@ -43,6 +50,7 @@ app.use("/api", requireAccess, express.json());
 app.use("/api", statusRoutes);
 app.use("/api/files", filesRoutes);
 app.use("/api/folders", foldersRoutes);
+app.use("/api/trash", trashRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/uploads", uploadsRoutes);
 app.use("/api/artifacts", artifactsRoutes);

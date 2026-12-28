@@ -1,9 +1,10 @@
+import { Prisma } from "@prisma/client";
 import prisma from "../../lib/db/prisma";
 import { HttpError } from "../../lib/http-error";
 import { withFolderLock } from "../../lib/lock";
 import { client } from "../../lib/telegram/client";
 import { withStallLimit, withTelegramRetries } from "../../lib/telegram/requests";
-import { findOwnMessages, storedParts, StoredFile, telegramPeer, withStorage } from "../../lib/telegram/stored-file";
+import { ChannelGoneError, findOwnMessages, storedParts, StoredFile, telegramPeer, withStorage } from "../../lib/telegram/stored-file";
 import { findFolder } from "../folders/folders.repository";
 import { deletePreviewAssets } from "../previews/previews.service";
 import { requireValidPath } from "./file-name";
@@ -12,7 +13,7 @@ import { findFiles } from "./files.repository";
 import { ListFilesQuery } from "./files.types";
 
 export const getStoredFile = async (fileId: string) => {
-    const file = await prisma.file.findUnique({ where: { id: fileId }, include: withStorage });
+    const file = await prisma.file.findUnique({ where: { id: fileId, deletedAt: null }, include: withStorage });
     if (!file) {
         throw new HttpError(404, "File not found");
     }
@@ -21,7 +22,7 @@ export const getStoredFile = async (fileId: string) => {
 
 export const getFileService = async (fileId: string) => {
     return prisma.file.findUnique({
-        where: { id: fileId },
+        where: { id: fileId, deletedAt: null },
         include: { folder: true, uploadSession: true },
     });
 };
@@ -58,15 +59,22 @@ export const deleteUnsharedMessages = async (file: StoredFile & { id: string; fo
 };
 
 /**
- * Deletes a file and the messages only it uses. If Telegram can't be reached the file stays, because without
- * its record nothing would know which messages to remove later.
+ * Deletes a file for good, with the messages only it uses. If Telegram can't be reached the file stays, because
+ * without its record nothing would know which messages to remove later.
+ * It must still be in the given state when its turn comes. Otherwise nothing happens and the answer is false.
  */
-export const deleteFileService = async (fileId: string) => {
-    const { folderId } = await getStoredFile(fileId);
-    await withFolderLock(folderId, async () => {
-        await deleteUnsharedMessages(await getStoredFile(fileId));
-        await deletePreviewAssets(fileId);
-        await prisma.file.delete({ where: { id: fileId } });
+export const deleteFileForever = async (id: string, state: Pick<Prisma.FileWhereInput, "deletedAt">): Promise<boolean> => {
+    const find = () => prisma.file.findFirst({ where: { id, ...state }, include: withStorage });
+    const found = await find();
+    if (!found) return false;
+    return withFolderLock(found.folderId, async () => {
+        const file = await find();
+        if (!file) return false;
+        // Nothing is left to remove from a channel that is gone
+        await deleteUnsharedMessages(file).catch((error) => { if (!(error instanceof ChannelGoneError)) throw error; });
+        await deletePreviewAssets(id);
+        await prisma.file.delete({ where: { id } });
+        return true;
     });
 };
 
@@ -75,7 +83,7 @@ export const renameFileService = async (fileId: string, newPath: unknown) => {
     const name = requireValidPath(newPath);
     const { folderId } = await getStoredFile(fileId);
     return withFolderLock(folderId, async () => {
-        const taken = await prisma.file.findFirst({ where: { folderId, name, id: { not: fileId } } });
+        const taken = await prisma.file.findFirst({ where: { folderId, name, id: { not: fileId }, deletedAt: null } });
         if (taken) throw new HttpError(409, `There is already a file called "${name}" here.`, "NAME_TAKEN");
         return summarize(await prisma.file.update({ where: { id: fileId }, data: { name }, select: summaryFields }));
     });

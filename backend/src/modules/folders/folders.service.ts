@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import prisma from "../../lib/db/prisma";
 import { HttpError } from "../../lib/http-error";
 import { withFolderLock, withLock } from "../../lib/lock";
@@ -22,7 +23,7 @@ function requireName(name: unknown): string {
 export async function findOrCreateFolderService(name: unknown) {
     const title = requireName(name);
     return withLock(`folder-name:${title.toLowerCase()}`, async () => {
-        const matches = await prisma.folder.findMany({ where: { name: { equals: title, mode: "insensitive" } }, take: 2 });
+        const matches = await prisma.folder.findMany({ where: { name: { equals: title, mode: "insensitive" }, deletedAt: null }, take: 2 });
         if (matches.length > 1) throw new HttpError(409, `Several folders are called "${title}". Use the folder's ID instead.`, "NAME_NOT_UNIQUE");
         return matches.length ? { folder: matches[0], created: false } : { folder: await createFolderService(title), created: true };
     });
@@ -43,11 +44,11 @@ export async function createFolderService(name: unknown) {
     }
 }
 
-export async function deleteFolderService(id: string) {
-    const folder = await findFolder(id);
-    if (!folder) throw new HttpError(404, "Folder not found");
-
-    await withFolderLock(folder.id, async () => {
+/** Deletes a folder for good, with its channel and all its files, if it is still in the given state when its turn comes. */
+export async function deleteFolderForever(id: string, state: Pick<Prisma.FolderWhereInput, "deletedAt">): Promise<boolean> {
+    return withFolderLock(id, async () => {
+        const folder = await prisma.folder.findFirst({ where: { id, ...state } });
+        if (!folder) return false;
         await deleteTelegramFolderChannel(folder.telegramId.toString(), folder.accessHash ?? undefined).catch((error) => {
             if (!isChannelGone(error)) throw error;
         });
@@ -59,6 +60,7 @@ export async function deleteFolderService(id: string) {
             prisma.file.deleteMany({ where: { folderId: folder.id } }),
             prisma.folder.delete({ where: { id: folder.id } }),
         ]);
+        return true;
     });
 }
 

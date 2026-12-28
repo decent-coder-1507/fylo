@@ -25,14 +25,14 @@ export async function createShareLink(input: { fileId?: unknown; expiresInHours?
     const hours = optionalWhole(input.expiresInHours, "expiresInHours", MAX_HOURS) ?? DEFAULT_HOURS;
     const maxUses = optionalWhole(input.maxUses, "maxUses", 1_000_000) ?? null;
 
-    const file = await prisma.file.findUnique({ where: { id: input.fileId } });
+    const file = await prisma.file.findUnique({ where: { id: input.fileId, deletedAt: null } });
     if (!file) throw new HttpError(404, "File not found");
     return prisma.shareLink.create({ data: { fileId: file.id, expiresAt: new Date(Date.now() + hours * HOUR_MS), maxUses } });
 }
 
 export const listShareLinks = (fileId?: string) =>
     prisma.shareLink.findMany({
-        where: fileId ? { fileId } : {},
+        where: { fileId, file: { deletedAt: null } },
         orderBy: { createdAt: "desc" },
         take: 200,
         include: { file: { select: { id: true, name: true, size: true } } },
@@ -45,7 +45,8 @@ export async function deleteShareLink(id: string) {
 
 async function findOpenLink(token: string) {
     const link = await prisma.shareLink.findUnique({ where: { token }, include: { file: true } });
-    if (!link) throw new HttpError(404, "This link does not exist or was turned off");
+    // The links of a file in the trash work again if it is restored
+    if (!link || link.file.deletedAt) throw new HttpError(404, "This link does not exist or was turned off");
     if (link.expiresAt && link.expiresAt < new Date()) throw new HttpError(404, "This link has expired");
     if (link.maxUses !== null && link.useCount >= link.maxUses) throw new HttpError(404, "This link has been used as often as it allows");
     return link;

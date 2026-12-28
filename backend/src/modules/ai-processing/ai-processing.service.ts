@@ -40,7 +40,7 @@ export function scheduleAiProcessing(fileId: string): void {
 /** Reads and analyses a file again, with all its attempts, unless that is happening right now. */
 export async function retryAiProcessing(fileId: string): Promise<void> {
     if (!aiConfig.geminiApiKey) throw new HttpError(409, "AI features are off on this server. Set GEMINI_API_KEY to turn them on.");
-    if (!(await prisma.file.findUnique({ where: { id: fileId } }))) throw new HttpError(404, "File not found");
+    if (!(await prisma.file.findUnique({ where: { id: fileId, deletedAt: null } }))) throw new HttpError(404, "File not found");
 
     const again = {
         status: AiProcessingStatus.PENDING, attempts: 0, startedAt: null, completedAt: null, error: null, extractedText: null,

@@ -1,8 +1,9 @@
 import { Request, Response } from "express";
 import { HttpError } from "../../lib/http-error";
 import { describeFolder, listFolderEntries } from "./folder-entries";
-import { findFolders, findFolderWithFiles } from "./folders.repository";
-import { createFolderService, deleteFolderService, findOrCreateFolderService, renameFolderService } from "./folders.service";
+import { trashFolder } from "../trash/trash.service";
+import { findFolder, findFolders, findFolderWithFiles } from "./folders.repository";
+import { createFolderService, findOrCreateFolderService, renameFolderService } from "./folders.service";
 
 export const createFolderController = async (req: Request, res: Response) => {
     const { name, reuse } = req.body ?? {};
@@ -40,6 +41,8 @@ export const renameFolderController = async (req: Request, res: Response) => {
 };
 
 export const deleteFolderController = async (req: Request, res: Response) => {
-    await deleteFolderService(req.params.id as string);
+    const folder = await findFolder(req.params.id as string);
+    if (!folder) throw new HttpError(404, "Folder not found");
+    await trashFolder(folder.id);
     res.json({ success: true });
 };

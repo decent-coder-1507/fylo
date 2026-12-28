@@ -6,7 +6,7 @@ const HEARTBEAT_MS = 15_000;
 /**
  * Answers a request that can take longer than clients and proxies wait for a silent server. After a while
  * this sends spaces, which JSON allows before the content. By then the status is already 200, so a late
- * failure is reported as { error } in the body.
+ * failure is reported as { error, code } in the body.
  */
 export async function respondWhenDone(res: Response, work: () => Promise<unknown>): Promise<void> {
     const heartbeat = setInterval(() => {
@@ -19,7 +19,7 @@ export async function respondWhenDone(res: Response, work: () => Promise<unknown
     } catch (error: any) {
         if (!res.headersSent) throw error;
         if (!(error instanceof HttpError)) console.error("❌ A long request failed:", error);
-        res.end(JSON.stringify({ error: error?.message || "Something went wrong on the server" }));
+        res.end(JSON.stringify({ error: error?.message || "Something went wrong on the server", code: error instanceof HttpError ? error.code : undefined }));
     } finally {
         clearInterval(heartbeat);
     }

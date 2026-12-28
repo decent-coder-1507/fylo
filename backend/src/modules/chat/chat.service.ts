@@ -46,7 +46,7 @@ export const chatService = async (params: ChatRequest): Promise<ChatResponseOutp
         ? [fileId]
         : await findRelevantFiles(query, folderId, Math.min(Math.max(1, Math.floor(limit)), MAX_FILES));
     const found = await prisma.file.findMany({
-        where: { id: { in: fileIds } },
+        where: { id: { in: fileIds }, deletedAt: null },
         include: { aiProcessing: true }
     });
     const files = fileIds.flatMap((id) => found.find((file) => file.id === id) ?? []);

@@ -10,6 +10,9 @@ export const env = {
     serveWeb: process.argv.includes("--web"),
     clientUrl: process.env.CLIENT_URL?.trim().replace(/\/+$/, "") || "",
     accessToken: process.env.FYLO_ACCESS_TOKEN?.trim() || "",
+    // An invalid number must not empty the trash early
+    trashDays: Number(process.env.TRASH_DAYS) >= 1 ? Math.min(Math.floor(Number(process.env.TRASH_DAYS)), 3650) : 30,
+    backupPassword: process.env.BACKUP_PASSWORD?.trim() || "",
     apiId: Number(process.env.API_ID),
     apiHash: process.env.API_HASH!,
     phone: process.env.PHONE!,
