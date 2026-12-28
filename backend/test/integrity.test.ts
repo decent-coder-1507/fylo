@@ -193,6 +193,66 @@ test("a damaged .gz file is repaired even after the only good copy was unpacked"
     }
 });
 
+test("the .gz is kept when Telegram stores the unpacked file wrong", async () => {
+    const folder = await newFolder("Bad store");
+    const text = Buffer.from("# Keep me\n".repeat(200));
+    const { file, packed } = await oldCompressedFile(folder.id, text);
+    const { client } = await install();
+    const send = client.sendFile;
+    client.sendFile = async (target: any, options: any) => {
+        const message = await send(target, options);
+        channelOf(folder).set(message.id, Buffer.alloc(text.length, 1));
+        return message;
+    };
+    try {
+        await assert.rejects(repairFile(file.id), /did not store "README\.md" correctly/);
+    } finally {
+        client.sendFile = send;
+    }
+    assert.ok((await read(file.id)).equals(packed));
+    assert.equal(db.file.find((f) => f.id === file.id).name, "README.md.gz");
+});
+
+test("a deleted channel does not hide the state of other files or stop their repair", async () => {
+    const [good, gone] = [await newFolder("Still here"), await newFolder("Deleted in Telegram")];
+    const data = Buffer.from("kept in two folders");
+    const [healthy, lost] = [await upload("a.txt", data, good.id), await upload("a.txt", data, gone.id)];
+    const broken = oldDuplicate({ ...healthy, telegramMessageId: 999_999 }, "needs-a-copy", good.id);
+    const { client } = await install();
+    const getMessages = client.getMessages;
+    client.getMessages = async (peer: any, options: any) => {
+        if (String(peer.channelId) === String(gone.telegramId)) throw Object.assign(new Error("400: CHANNEL_INVALID"), { errorMessage: "CHANNEL_INVALID", code: 400 });
+        return getMessages(peer, options);
+    };
+    try {
+        const checks = await checkFiles([healthy.id, lost.id]);
+        assert.equal(checks.find(({ id }) => id === healthy.id)!.status, "ok");
+        assert.equal(checks.find(({ id }) => id === lost.id)!.status, "missing");
+        const result = await repairFile(lost.id);
+        assert.equal(result.repaired, false);
+        assert.match(result.detail!, /channel was deleted/);
+        assert.equal((await repairFile(broken)).repaired, true);
+        await assert.rejects(read(lost.id), /channel was deleted/);
+    } finally {
+        client.getMessages = getMessages;
+    }
+});
+
+test("a record that points at a message without a file, or at another picture, is not trusted", async () => {
+    const file = await upload("cat.png", Buffer.from("my cat"));
+    const { client } = await install();
+    const getMessages = client.getMessages;
+    const answerWith = (message: object) => { client.getMessages = async () => [{ id: file.telegramMessageId, date: 1, ...message }]; };
+    try {
+        answerWith({ media: { webpage: {} } });
+        assert.equal(await statusOf(file.id), "damaged");
+        answerWith({ media: { photo: {} }, buf: Buffer.from("a private photo") });
+        await assert.rejects(read(file.id), /points at another picture/);
+    } finally {
+        client.getMessages = getMessages;
+    }
+});
+
 test("a .gz file the user made is left alone", async () => {
     const file = await upload("backup.gz", zlib.gzipSync("mine"));
     assert.equal(await statusOf(file.id), "ok");

@@ -10,7 +10,7 @@ import { HttpError } from "../../lib/http-error";
 import { withFolderLock } from "../../lib/lock";
 import { withTempDir } from "../../lib/temp-files";
 import {
-    fetchMessages, findProblem, readStoredFile, storedParts, StoredFileError, withStorage,
+    ChannelGoneError, fetchMessages, findProblem, readStoredFile, storedParts, StoredFileError, withStorage,
 } from "../../lib/telegram/stored-file";
 import { scheduleAiProcessing } from "../ai-processing/ai-processing.service";
 import { createPreviewJob, deletePreviewAssets } from "../previews/previews.service";
@@ -101,7 +101,16 @@ export async function checkFiles(ids: string[], deep = false): Promise<FileCheck
     const results: FileCheck[] = [];
     for (const group of byFolder.values()) {
         const ids = group.flatMap((file) => storedParts(file).map((part) => part.messageId));
-        const messages = await fetchMessages(group[0].folder, ids);
+        let messages: Map<number, any>;
+        try {
+            messages = await fetchMessages(group[0].folder, ids);
+        } catch (error) {
+            // One deleted channel must not hide the state of the files in the other folders
+            if (!(error instanceof ChannelGoneError)) throw error;
+            results.push(...group.map(({ id, name, folder }): FileCheck =>
+                ({ id, name, folder: folder?.name ?? null, status: "missing", detail: error.message })));
+            continue;
+        }
         for (const file of group) {
             results.push(await checkFile(file, messages, deep));
         }
@@ -124,6 +133,12 @@ async function pointAt(file: LoadedFile, stored: StoredLocation, changes: object
     await createPreviewJob(file.id).catch((error) => console.error("⚠️ Failed to schedule a preview after repair:", error));
     scheduleAiProcessing(file.id);
 }
+
+const isChannelGoneFor = (file: LoadedFile) =>
+    fetchMessages(file.folder, [file.telegramMessageId]).then(() => false, (error) => {
+        if (error instanceof ChannelGoneError) return true;
+        throw error;
+    });
 
 /** Corrects the record of a file that is intact, but whose size an older version recorded wrong. */
 async function correctSize(file: LoadedFile): Promise<boolean> {
@@ -210,9 +225,14 @@ async function unpack(file: LoadedFile) {
         }
 
         const { changes, plan } = unpackedRecord(file, checksum);
-        await pointAt(file, await storeFile(file.folder, original.name, local, size), changes, plan);
+        const stored = await storeFile(file.folder, original.name, local, size);
+        // The .gz is the only other copy, and it is deleted below
+        if (!(await isIntact({ ...file, ...changes, ...stored } as LoadedFile))) {
+            throw new StoredFileError(`Telegram did not store "${original.name}" correctly, so "${file.name}" was left as it is`);
+        }
+        await pointAt(file, stored, changes, plan);
     });
-    // The new copy is in place. The .gz was verified as this file's own content, so it can go.
+    // The new copy is in place and was read back, and the .gz was verified as this file's own content, so it can go.
     await withFolderLock(file.folderId, () => deleteUnsharedMessages(file))
         .catch((error) => console.warn(`⚠️ The old copy of "${original.name}" is left over in Telegram:`, error));
 }
@@ -231,6 +251,7 @@ export async function repairFile(id: string): Promise<FileCheck & { repaired: bo
     let result = await check();
     let repaired = false;
     if (result.status === "damaged" || result.status === "missing") {
+        if (await isChannelGoneFor(file)) return { ...result, repaired };
         repaired = await correctSize(file) || await copyFromIntactFile(file);
         if (!repaired) return { ...result, repaired };
         file = await load();

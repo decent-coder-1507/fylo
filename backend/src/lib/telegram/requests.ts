@@ -17,7 +17,7 @@ export async function withStallLimit<T>(work: (onProgress: any) => Promise<T>, l
     let giveUp!: (error: Error) => void;
     const stalled = new Promise<never>((_, reject) => { giveUp = reject; });
 
-    // GramJS stops an upload when it sees isCanceled, so the abandoned attempt can't post its message later
+    // GramJS stops sending parts when it sees isCanceled. Only a message that was already on its way can still be posted
     const onProgress = Object.assign(() => {
         clearTimeout(timer);
         if (isOver) return; // Parts that were still on their way when the work failed report progress too

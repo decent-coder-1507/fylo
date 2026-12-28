@@ -2,6 +2,7 @@ import prisma from "../../lib/db/prisma";
 import { HttpError } from "../../lib/http-error";
 import { withFolderLock, withLock } from "../../lib/lock";
 import { createTelegramFolderChannel, deleteTelegramFolderChannel, renameTelegramFolderChannel } from "../../lib/telegram/channels";
+import { isChannelGone } from "../../lib/telegram/stored-file";
 import { deletePreviewAssets } from "../previews/previews.service";
 import { findFolder } from "./folders.repository";
 
@@ -41,9 +42,6 @@ export async function createFolderService(name: unknown) {
         throw error;
     }
 }
-
-/** Telegram's answer when the channel is already gone, for example because it was deleted in the Telegram app. */
-const isChannelGone = (error: any) => /CHANNEL_(INVALID|PRIVATE)/.test(error?.errorMessage ?? error?.message ?? "");
 
 export async function deleteFolderService(id: string) {
     const folder = await findFolder(id);
