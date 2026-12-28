@@ -57,6 +57,22 @@ export interface FileCheck {
     detail?: string;
 }
 
+/** What was deleted, and is kept for a while. */
+export interface Trash {
+    days: number;
+    folders: { id: string; name: string; deletedAt: string; fileCount: number; bytes: number }[];
+    files: { id: string; path: string; size: number | null; deletedAt: string; folder: { id: string; name: string } | null }[];
+}
+
+/** A copy of the index that a server saved in Telegram. */
+export interface IndexBackup {
+    id: number;
+    createdAt: string;
+    files: number;
+    size: number;
+    encrypted: boolean;
+}
+
 export interface ShareLink {
     id: string;
     fileId: string;
@@ -92,7 +108,7 @@ const CONNECTION_PROBLEMS: Record<string, string> = {
 
 /** The server understood the request and refused it. */
 class ApiError extends Error {
-    constructor(public readonly status: number, message: string) {
+    constructor(public readonly status: number, message: string, public readonly code?: string) {
         super(message);
     }
 }
@@ -111,7 +127,7 @@ async function readError(response: Response): Promise<Error> {
     if (body?.code === "ACCESS_TOKEN_REQUIRED") {
         return new ApiError(401, `${url("")} refused the access token. Run "fylo login", or check FYLO_TOKEN and FYLO_API_KEY`);
     }
-    if (body?.error) return new ApiError(response.status, body.error);
+    if (body?.error) return new ApiError(response.status, body.error, body.code);
     if (response.status === 404) return notFylo(response);
     const message = `${response.url} answered with HTTP ${response.status}`;
     return RETRY_STATUSES.includes(response.status) ? new ConnectionError(message) : new ApiError(response.status, message);
@@ -184,7 +200,7 @@ class ApiClient {
     /** Slow work answers 200 early to keep the connection open, so a failure can also be in the body. */
     private async slowRequest(endpoint: string, options: RequestOptions<any>): Promise<any> {
         const result = await this.request(endpoint, { method: "POST", ...options });
-        if (result.error) throw new Error(result.error);
+        if (result.error) throw Object.assign(new Error(result.error), { code: result.code });
         return result;
     }
 
@@ -224,11 +240,29 @@ class ApiClient {
         });
     }
 
-    /** Succeeds if the file is already gone, for example because the answer to an earlier try was lost. */
-    public async deleteFile(fileId: string): Promise<void> {
-        await this.request(`/files/${id(fileId)}`, { method: "DELETE" }).catch((error) => {
+    /** Moves a file to the trash. Succeeds if it is already gone, for example because the answer to an earlier try was lost. */
+    public async deleteFile(fileId: string, { permanent = false } = {}): Promise<void> {
+        await this.request(`/files/${id(fileId)}${permanent ? "?permanent=true" : ""}`, { method: "DELETE" }).catch((error) => {
             if (!(error instanceof ApiError && error.status === 404)) throw error;
         });
+    }
+
+    public async listTrash(): Promise<Trash> {
+        const { nextPage, ...trash } = await this.request("/trash?limit=200");
+        for (let page = nextPage; page;) {
+            const more = await this.request(`/trash?limit=200&page=${page}`);
+            trash.files.push(...more.files);
+            page = more.nextPage;
+        }
+        return trash;
+    }
+
+    public restoreFromTrash(selection: { files: string[]; folders: string[] }): Promise<{ files: { id: string; name: string; oldName?: string }[]; folders: string[] }> {
+        return this.slowRequest("/trash/restore", { json: selection, repeatable: false });
+    }
+
+    public emptyTrash(): Promise<{ deleted: number; failed: number; reason?: string }> {
+        return this.slowRequest("/trash", { method: "DELETE", repeatable: false });
     }
 
     public checkFiles(ids: string[], deep = false): Promise<FileCheck[]> {
@@ -245,6 +279,19 @@ class ApiClient {
 
     public importIndex(index: string): Promise<{ added: Record<string, number>; skipped: Record<string, number> }> {
         return this.slowRequest("/index", { body: index, headers: { "Content-Type": "application/json" }, repeatable: false });
+    }
+
+    /** Saves a copy of the index in Telegram now. */
+    public backUpIndex(): Promise<{ newest: Omit<IndexBackup, "id"> & { folders: number } }> {
+        return this.slowRequest("/index/backup", { repeatable: false });
+    }
+
+    public listIndexBackups(): Promise<IndexBackup[]> {
+        return this.request("/index/backups");
+    }
+
+    public restoreIndexBackup(backupId: number, password?: string): Promise<{ added: Record<string, number>; skipped: Record<string, number> }> {
+        return this.slowRequest(`/index/backups/${backupId}/restore`, { json: { password }, repeatable: false });
     }
 
     public createSession(details: {

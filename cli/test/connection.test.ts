@@ -85,7 +85,7 @@ test("the question before deleting does not end up in the JSON", async () => {
 
     const unanswered = await vault.runPlain(args, { env: { FYLO_JSON: "1" } });
     assert.deepEqual(JSON.parse(unanswered.stdout).obsolete.map((file: any) => file.file), ["old.txt"]);
-    assert.match(unanswered.log, /Delete 1 file/);
+    assert.match(unanswered.log, /Move 1 file.*to the trash/);
 
     const confirmed = await vault.runPlain(args, { env: { FYLO_JSON: "1" }, input: "y\n" });
     assert.equal(JSON.parse(confirmed.stdout).deleted.length, 1);

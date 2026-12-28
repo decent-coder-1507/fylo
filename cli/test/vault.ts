@@ -43,6 +43,8 @@ export async function createVault() {
         folders: [] as { id: string; name: string }[],
         files: [] as StoredFile[],
         links: [] as any[],
+        trash: [] as StoredFile[],
+        backups: [] as { id: number; createdAt: string; files: number; size: number; encrypted: boolean; password?: string }[],
         /** Every request so far, such as "POST /uploads". */
         requests: [] as string[],
         mostUploadsAtOnce: 0,
@@ -50,7 +52,7 @@ export async function createVault() {
         url: () => `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`,
 
         reset() {
-            Object.assign(vault, defaults, { folders: [], files: [], links: [], requests: [], mostUploadsAtOnce: 0 });
+            Object.assign(vault, defaults, { folders: [], files: [], links: [], trash: [], backups: [], requests: [], mostUploadsAtOnce: 0 });
             sessions.clear();
         },
         folder(name: string, id: string = randomUUID()) {
@@ -188,6 +190,34 @@ export async function createVault() {
             return { body: { success: true } };
         }
 
+        if (route === "GET trash") {
+            const files = vault.trash.map(({ data, ...file }) => ({
+                ...file, path: file.name, deletedAt: file.createdAt, folder: vault.folders.find((f) => f.id === file.folderId) ?? null,
+            }));
+            // In pages of one, to see that all of them are read
+            const page = Number(query("page") ?? 1);
+            return { body: { days: 30, folders: [], files: files.slice(page - 1, page), nextPage: page < files.length ? page + 1 : null } };
+        }
+        if (route === "POST trash" && id === "restore") {
+            const { files } = await request.json();
+            const restored = vault.trash.filter((file) => files.includes(file.id));
+            vault.trash = vault.trash.filter((file) => !files.includes(file.id));
+            vault.files.push(...restored);
+            return { body: { folders: [], files: restored.map(({ id, name }) => ({ id, name })) } };
+        }
+        if (route === "DELETE trash") return { body: { deleted: vault.trash.splice(0).length, failed: 0 } };
+
+        if (route === "POST index" && id === "backup") return { body: { newest: { createdAt: new Date().toISOString(), files: vault.files.length, folders: vault.folders.length, size: 100, encrypted: false } } };
+        if (route === "GET index" && id === "backups") return { body: vault.backups.map(({ password, ...backup }) => backup) };
+        if (route === "POST index" && id === "backups") {
+            const backup = vault.backups.find((candidate) => candidate.id === Number(action))!;
+            const { password } = await request.json();
+            if (backup.password && password !== backup.password) {
+                return { status: 400, body: { error: "Wrong", code: password ? "WRONG_PASSWORD" : "PASSWORD_NEEDED" } };
+            }
+            return { body: { added: { files: backup.files, folders: 1 }, skipped: { files: 0, folders: 0 } } };
+        }
+
         if (route === "POST files" && id === "check") return vault.check((await request.json()).ids);
         if (route === "GET files" && id === "search") {
             const files = vault.files.filter((file) => file.name.includes(query("query")!) && (!query("folderId") || file.folderId === query("folderId")));
@@ -202,6 +232,7 @@ export async function createVault() {
         if (route === "GET files") return { body: action === "download" ? file!.data : view(file!) };
         if (route === "DELETE files") {
             vault.files.splice(vault.files.indexOf(file!), 1);
+            if (query("permanent") !== "true") vault.trash.push(file!);
             // The session stays, marked as completed, but its parts are gone from Telegram
             for (const session of sessions.values()) if (session.fileId === id) Object.assign(session, { fileId: null, parts: [] });
             return { body: { success: true } };

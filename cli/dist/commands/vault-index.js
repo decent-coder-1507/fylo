@@ -1,7 +1,14 @@
 import fs from "fs";
 import path from "path";
 import { api } from "../api/api-client.js";
+import { formatBytes, formatTime, printTable } from "../utils/format.js";
 import { logger } from "../utils/logger.js";
+import { wholeNumber } from "../utils/options.js";
+import { askSecret } from "../utils/prompt.js";
+function printImported(result) {
+    console.log(`✔ Added ${result.added.files} file(s) and ${result.added.folders} folder(s). ${result.skipped.files} file(s) were already there.`);
+    console.log('Run "fylo doctor" to check them against Telegram.');
+}
 export function registerIndexCommands(program) {
     const index = program
         .command("index")
@@ -25,9 +32,44 @@ export function registerIndexCommands(program) {
         .command("import <file>")
         .description("Rebuild a lost database from a saved index. Existing entries are never changed")
         .action(async (file) => {
-        logger.output(await api.importIndex(fs.readFileSync(path.resolve(file), "utf8")), (res) => {
-            console.log(`✔ Added ${res.added.files} file(s) and ${res.added.folders} folder(s). ${res.skipped.files} file(s) were already there.`);
-            console.log('Run "fylo doctor" to check them against Telegram.');
+        logger.output(await api.importIndex(fs.readFileSync(path.resolve(file), "utf8")), printImported);
+    });
+    index
+        .command("backup")
+        .description("Save a copy of the index in Telegram now. The server also does this by itself after changes")
+        .action(async () => {
+        const { newest } = await api.backUpIndex();
+        logger.output(newest, ({ files, folders, size, encrypted }) => {
+            console.log(`✔ Saved the index of ${files} file(s) in ${folders} folder(s) in your Saved Messages (${formatBytes(size)}, ${encrypted ? "encrypted" : "not encrypted"})`);
         });
+    });
+    index
+        .command("backups")
+        .description("List the copies of the index that are in Telegram")
+        .action(async () => {
+        logger.output(await api.listIndexBackups(), (backups) => {
+            if (!backups.length)
+                return console.log("There are no backups in this Telegram account.");
+            printTable(["ID", "SAVED", "FILES", "SIZE", "ENCRYPTED"], backups.map((backup) => [backup.id, formatTime(backup.createdAt), backup.files, formatBytes(backup.size), backup.encrypted ? "yes" : "no"]));
+        });
+    });
+    index
+        .command("restore")
+        .description("Rebuild a lost database from a copy in Telegram. Existing entries are never changed")
+        .option("--id <id>", "Which copy to use. Without it, the newest. \"fylo index backups\" lists them", wholeNumber(1))
+        .action(async (options) => {
+        const backups = await api.listIndexBackups();
+        const backup = options.id ? backups.find(({ id }) => id === options.id) : backups[0];
+        if (!backup)
+            throw new Error(options.id ? `There is no backup ${options.id}` : "There are no backups in this Telegram account");
+        logger.info(`Restoring the copy of ${formatTime(backup.createdAt)} with ${backup.files} file(s)...`);
+        const restored = await api.restoreIndexBackup(backup.id).catch(async (error) => {
+            // The server has no password, or another one
+            if (!["PASSWORD_NEEDED", "WRONG_PASSWORD"].includes(error.code))
+                throw error;
+            const password = process.env.FYLO_BACKUP_PASSWORD || await askSecret("Password of this backup: ");
+            return api.restoreIndexBackup(backup.id, password);
+        });
+        logger.output(restored, printImported);
     });
 }
