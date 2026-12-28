@@ -4,7 +4,7 @@ import { createUploadQueue, PART_BYTES, type Upload, type UploadSession, type Up
 
 const MB = 1024 * 1024;
 const folder = { id: "folder", name: "Builds" };
-const file = (size: number, name = "app.zip") => new File([new Uint8Array(size)], name);
+const file = (size: number, name = "app.zip", lastModified = 1) => new File([new Uint8Array(size)], name, { lastModified });
 const answer = (status: number, code?: string) => Object.assign(new Error(`HTTP ${status}`), { response: { status, data: { error: "refused", code } } });
 
 /** A server that keeps its sessions in memory. `fail` can make a part fail. */
@@ -29,7 +29,10 @@ function setUp(fail: (index: number, attempt: number) => Error | undefined = () 
       if (!session) throw answer(404);
       return session;
     },
-    deleteSession: async (id) => { deleted.push(id); },
+    deleteSession: async (id) => {
+      if (sessions.get(id)?.fileId) throw answer(409);
+      deleted.push(id);
+    },
     sendWhole: async (_id, content, onProgress) => {
       onProgress(content.size);
       return { id: "file", deduplicated: false };
@@ -100,6 +103,72 @@ test("after the page was closed, only the same file can go on", async () => {
   await queue.resumeWith(only().key, file(25 * MB));
   await reach("done");
   assert.deepEqual(sent, [0, 1, 2]);
+});
+
+test("uploads that never started are remembered too, and many can be chosen again at once", async () => {
+  const first = setUp();
+  const names = Array.from({ length: 6 }, (_, index) => `dist/${index}.js`);
+  const chosen = names.map((path, index) => ({ path, file: file(10 + index, path.slice(5)) }));
+  first.queue.add(chosen, folder, 100 * MB);
+  const saved = first.saved();
+  assert.equal(saved.length, 6);
+
+  const second = setUp();
+  await second.queue.restore(saved.map((upload) => ({ ...upload, sessionId: undefined })));
+  const statuses = () => second.queue.store.getState().uploads.map(({ status }) => status);
+  assert.deepEqual(statuses(), Array(6).fill("interrupted"));
+  assert.equal(second.saved().length, 6);
+
+  assert.equal(second.queue.resumeWithMany([...chosen.slice(0, 5).map((entry) => entry.file), file(15, "5.js", 2)]), 5);
+  for (let i = 0; i < 1000 && statuses().filter((status) => status === "done").length < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(statuses(), [...Array(5).fill("done"), "interrupted"]);
+  const { discardInterrupted } = second.queue;
+  discardInterrupted();
+  assert.equal(statuses().length, 5);
+});
+
+test("a small file can only go on with the same file", async () => {
+  const { queue, only, reach } = setUp();
+  const old: Upload = { key: "x", path: "docs/report.txt", size: 4, lastModified: 1, folderId: null, folderName: "", status: "failed", progress: 0 };
+  await queue.restore([old]);
+  await queue.resumeWith(only().key, file(4, "other.bin"));
+  assert.equal(only().status, "interrupted");
+  await queue.resumeWith(only().key, file(4, "report.txt", 2));
+  assert.equal(only().status, "interrupted");
+  await queue.resumeWith(only().key, file(4, "report.txt"));
+  await reach("done");
+});
+
+test("pausing during the last part doesn't leave a finished upload pausing", async () => {
+  const { queue, add, reach, only } = setUp((index) => { if (index === 2) queue.pause(only().key); return undefined; });
+  add(25 * MB);
+  await reach("done");
+  assert.equal(only().pausing, false);
+});
+
+test("a cancel that comes too late says that the file is stored", async () => {
+  const { queue, add, reach, only, sessions } = setUp((index) => {
+    if (index < 2) return undefined;
+    // The server finishes at the same moment
+    sessions.get(only().sessionId!)!.fileId = "file";
+    queue.cancel(only().key);
+    return undefined;
+  });
+  add(25 * MB);
+  await reach("done");
+  assert.equal(only().fileId, "file");
+  assert.match(only().note!, /already stored/);
+});
+
+test("cancelling before the server has answered leaves no empty upload there", async () => {
+  const { queue, add, only, deleted, sessions, sent } = setUp();
+  add(4);
+  queue.cancel(only().key);
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(deleted, [...sessions.keys()]);
+  assert.equal(sessions.size, 1);
+  assert.deepEqual(sent, []);
+  assert.equal(only(), undefined);
 });
 
 test("nothing continues from an upload whose file was deleted", async () => {

@@ -10,7 +10,7 @@ import { Field } from "@/components/ui/field";
 import { deleteFile, isNotFound, renameFile, type FileSummary } from "@/lib/api";
 import { errorMessage } from "@/lib/error-message";
 import { count, formatBytes } from "@/lib/format";
-import { refreshLists } from "@/lib/queries";
+import { forgetDeleted, refreshLists } from "@/lib/queries";
 import { runLimited } from "@/lib/run-limited";
 
 const DELETES_AT_A_TIME = 3;
@@ -23,7 +23,8 @@ export type FileDialog =
 interface FileDialogsProps {
   dialog: FileDialog | null;
   onClose: () => void;
-  onDeleted?: (ids: string[]) => void;
+  /** `wasClosed` when the person closed the dialog before the deletes were done, and may be somewhere else by now */
+  onDeleted?: (ids: string[], wasClosed: boolean) => void;
 }
 
 /** The dialogs that act on files, wherever files are shown */
@@ -102,7 +103,7 @@ function RenameDialog({ file, onClose }: { file: FileSummary; onClose: () => voi
 interface DeleteFilesDialogProps {
   files: FileSummary[];
   onClose: () => void;
-  onDeleted?: (ids: string[]) => void;
+  onDeleted?: FileDialogsProps["onDeleted"];
 }
 
 function DeleteFilesDialog({ files, onClose, onDeleted }: DeleteFilesDialogProps) {
@@ -141,9 +142,13 @@ function DeleteFilesDialog({ files, onClose, onDeleted }: DeleteFilesDialogProps
       setRemaining(failed.map(({ file }) => file));
     } else {
       toast(summary, { description: failed.length ? `${count(failed.length, "file")} could not be deleted.` : undefined });
-      onClose();
+      // Another dialog may be open by now
+      if (!isStopped.current) onClose();
     }
-    if (deleted.length) onDeleted?.(deleted);
+    if (deleted.length) {
+      onDeleted?.(deleted, isStopped.current);
+      void forgetDeleted(queryClient, "file", deleted);
+    }
   };
 
   const title = remaining.length === 1 ? `Delete ${remaining[0].name}?` : `Delete ${count(remaining.length, "file")}?`;
@@ -151,10 +156,10 @@ function DeleteFilesDialog({ files, onClose, onDeleted }: DeleteFilesDialogProps
   return (
     <Dialog
       title={title}
-      onClose={() => {
+      onClosing={() => {
         isStopped.current = true;
-        onClose();
       }}
+      onClose={onClose}
     >
       {failures.length > 0 ? (
         <div role="alert">

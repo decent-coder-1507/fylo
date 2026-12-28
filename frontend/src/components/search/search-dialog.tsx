@@ -40,7 +40,8 @@ function Palette({ onClose }: { onClose: () => void }) {
   const [text, setText] = useState("");
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const query = text.trim();
-  const search = useSearch(useDelayed(query, TYPING_MS));
+  const searched = useDelayed(query, TYPING_MS);
+  const search = useSearch(searched);
   const { data: folders } = useFolders();
   const { data: overview } = useOverview();
 
@@ -86,6 +87,9 @@ function Palette({ onClose }: { onClose: () => void }) {
   const options = groups.flatMap((group) => group.options);
   const index = Math.max(0, options.findIndex(({ id }) => id === highlighted));
   const current = options[index];
+  // Right after typing, the list still belongs to an earlier text. Then only a choice made by hand counts.
+  const isUpToDate = searched === query && !search.isOutdated && (search.isLongEnough || !query);
+  const canOpenCurrent = current && (isUpToDate || current.id === highlighted);
 
   const open = (href: string) => {
     onClose();
@@ -99,7 +103,7 @@ function Palette({ onClose }: { onClose: () => void }) {
       const next = options[(index + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length];
       setHighlighted(next.id);
       document.getElementById(next.id)?.scrollIntoView({ block: "nearest" });
-    } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey || !current) && query) {
+    } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey || !canOpenCurrent) && query) {
       open(`/search?q=${encodeURIComponent(query)}`);
     } else if (event.key === "Enter" && current) {
       open(current.href);

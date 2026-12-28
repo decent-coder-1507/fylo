@@ -79,7 +79,7 @@ function Level({ id, path }: { id: string; path: string }) {
     if (telegramProblem) return void toast.error(`${telegramProblem}. Then you can download files.`);
     if (chosen.length > MAX_DOWNLOADS) {
       toast(`The browser can download ${MAX_DOWNLOADS} files at once`, {
-        description: `For more, run: fylo restore ./files --folder ${id}`,
+        description: id === NO_FOLDER ? "Select fewer files." : `For more, run: fylo restore ./files --folder ${id}`,
         duration: 12_000,
       });
       return;
@@ -89,7 +89,7 @@ function Level({ id, path }: { id: string; path: string }) {
     );
   };
 
-  if (folderError && !folder) {
+  if (folderError && (!folder || isNotFound(folderError))) {
     return isNotFound(folderError) ? (
       <EmptyState title="This folder doesn't exist" action={<Link href="/folders" className={buttonClass()}>All folders</Link>}>
         It may have been deleted.
@@ -133,10 +133,16 @@ function Level({ id, path }: { id: string; path: string }) {
 
       {isEmpty ? (
         <EmptyState title="Nothing here yet" action={uploadButton}>
-          <p>Drop files or whole folders anywhere on this page, or send a build from the command line:</p>
-          <div className="mt-3">
-            <CopyLine text={`fylo sync ./dist --folder ${id}`} label="Copy command" />
-          </div>
+          {id === NO_FOLDER ? (
+            <p>Drop files or whole folders anywhere on this page.</p>
+          ) : (
+            <>
+              <p>Drop files or whole folders anywhere on this page, or send a build from the command line:</p>
+              <div className="mt-3">
+                <CopyLine text={`fylo sync ./dist --folder ${id}`} label="Copy command" />
+              </div>
+            </>
+          )}
         </EmptyState>
       ) : (
         <>

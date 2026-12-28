@@ -175,6 +175,13 @@ export interface SharedFile {
 
 const data = async <T>(request: Promise<{ data: T }>) => (await request).data;
 
+/** Requests that can take minutes are answered with status 200 before the result is known, so a late failure is in the body. */
+async function lateData<T extends object>(request: Promise<{ data: T | { error: string } }>): Promise<T> {
+  const answer = await data(request);
+  if ("error" in answer && typeof answer.error === "string") throw new Error(answer.error);
+  return answer as T;
+}
+
 export const getStatus = () => data<ServerStatus>(api.get("/status", { timeout: 15_000 }));
 export const getOverview = () => data<Overview>(api.get("/overview", { params: { recent: 10 } }));
 
@@ -204,10 +211,13 @@ const withPath = <T extends { name: string }>(file: T) => ({ ...file, path: file
 export const getFile = async (id: string) => withPath(await data<FileDetails>(api.get(`/files/${id}`)));
 export const renameFile = (id: string, path: string) => data<FileSummary>(api.patch(`/files/${id}`, { path }));
 /** Compares the file's record with what Telegram holds. */
-export const checkFile = async (id: string) =>
-  (await data<{ status: "ok" | "unverified" | "compressed" | "missing" | "damaged"; detail?: string }[]>(
+export async function checkFile(id: string) {
+  const [result] = await lateData<{ status: "ok" | "unverified" | "compressed" | "missing" | "damaged"; detail?: string }[]>(
     api.post("/files/check", { ids: [id] }),
-  ))[0];
+  );
+  if (!result) throw new Error("This file doesn't exist any more.");
+  return result;
+}
 export const deleteFile = (id: string) => data(api.delete(`/files/${id}`));
 
 /** An address that works without the access token for a few minutes, so the browser can fetch the file itself. */
@@ -235,8 +245,8 @@ export const retryAi = (id: string) => data(api.post(`/ai/files/${id}/retry`));
 export const ask = (query: string, fileId: string) => data<Answer>(api.post("/chat", { query, fileId }));
 
 export const exportIndex = () => data<Blob>(api.get("/index", { responseType: "blob" }));
-export const importIndex = (index: unknown) => 
-  data<{ added: { folders: number; files: number }; skipped: { folders: number; files: number } }>(api.post("/index", index));
+export const importIndex = (index: unknown) =>
+  lateData<{ added: { folders: number; files: number }; skipped: { folders: number; files: number } }>(api.post("/index", index));
 
 export const getShareLinks = (fileId?: string) => data<ShareLink[]>(api.get("/share", { params: { fileId } }));
 export const createShareLink = (link: { fileId: string; expiresInHours: number; maxUses?: number }) =>

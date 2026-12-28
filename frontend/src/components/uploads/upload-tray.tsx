@@ -23,7 +23,7 @@ const RANK: Record<Upload["status"], number> = {
 
 const percent = (progress: number) => `${Math.floor(progress * 100)}%`;
 
-function describe({ status, progress, part, pausing, note, folderName, size }: Upload): string {
+function describe({ status, progress, part, pausing, note, folderName, size, sessionId }: Upload): string {
   if (pausing) return "Pausing after this part";
   const place = part ? ` part ${part.number} of ${part.total}` : "";
   switch (status) {
@@ -38,7 +38,7 @@ function describe({ status, progress, part, pausing, note, folderName, size }: U
     case "paused":
       return `Paused at ${percent(progress)}`;
     case "interrupted":
-      return note ?? "Interrupted when the page was closed. Choose the same file to go on.";
+      return note ?? `${sessionId ? "Interrupted" : "Not sent yet"} when the page was closed. Choose the same file to go on.`;
     case "failed":
       return note ?? "Failed";
     case "done":
@@ -56,6 +56,7 @@ export default function UploadTray() {
   const attention = uploads.filter(needsAttention);
   const done = uploads.filter(({ status }) => status === "done").length;
   const paused = uploads.filter(({ status }) => status === "paused").length;
+  const interrupted = uploads.filter(({ status }) => status === "interrupted").length;
   const isFinished = uploads.length > 0 && done === uploads.length;
 
   // Many small files can finish in a second, so the lists are refreshed for all of them together
@@ -109,6 +110,7 @@ export default function UploadTray() {
           {isOpen ? <ChevronDown aria-hidden /> : <ChevronUp aria-hidden />}
         </IconButton>
       </div>
+      {isOpen && interrupted > 1 && <InterruptedBar total={interrupted} />}
       {!isOpen && active.length > 0 && <ProgressBar label="All uploads" progress={overall} />}
       {isOpen && (
         <ul className="max-h-[min(22rem,50dvh)] divide-y divide-line overflow-y-auto border-t border-line">
@@ -143,8 +145,8 @@ function UploadRow({ upload }: { upload: Upload }) {
   const { key, path, size, status, progress, pausing, refused, fileId, part } = upload;
   const isInParts = size > PART_BYTES;
   const canPause = status === "waiting" || (isInParts && isActive(upload));
-  // The server can already be storing the whole file, so stopping now would not be true
-  const canCancel = status !== "done" && !(status === "saving" && !isInParts);
+  // The server can already be recording the finished file, so stopping now would not be true
+  const canCancel = status !== "done" && !(status === "saving" && !part);
 
   return (
     <li className="px-4 py-2.5">
@@ -193,6 +195,37 @@ function UploadRow({ upload }: { upload: Upload }) {
         </div>
       )}
     </li>
+  );
+}
+
+/** After a page with many uploads was closed, choosing or removing them one by one would take too long. */
+function InterruptedBar({ total }: { total: number }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [missing, setMissing] = useState(0);
+  return (
+    <div className="border-t border-line px-4 py-2.5">
+      <p className="text-pretty">{`${count(total, "file")} ${total === 1 ? "was" : "were"} not stored when the page was closed.`}</p>
+      <p role="status" className="text-caption text-ink-2">
+        {missing > 0 && `${count(missing, "chosen file")} didn't match. Name, size and date must be the same.`}
+      </p>
+      <div className="mt-1.5 flex flex-wrap gap-2">
+        <Button onClick={() => input.current!.click()}>Choose the files again</Button>
+        <Button variant="quiet" onClick={uploadQueue.discardInterrupted}>
+          Forget them
+        </Button>
+      </div>
+      <input
+        ref={input}
+        type="file"
+        multiple
+        hidden
+        onChange={(event) => {
+          const files = [...(event.target.files ?? [])];
+          event.target.value = "";
+          if (files.length) setMissing(files.length - uploadQueue.resumeWithMany(files));
+        }}
+      />
+    </div>
   );
 }
 

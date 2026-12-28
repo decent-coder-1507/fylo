@@ -144,11 +144,15 @@ function ImagePreview({ file, preview }: { file: FileDetails; preview: Preview }
 function PdfPreview({ file, preview }: { file: FileDetails; preview: Preview }) {
   const [canReadPdf] = useState(() => navigator.pdfViewerEnabled);
   const { data: url, error, refetch } = useInlineUrl(file.id, canReadPdf);
-  const firstPage = useMadeImage(file.id, isMadeByServer(preview));
+  const hasFirstPage = isMadeByServer(preview);
+  const firstPage = useMadeImage(file.id, hasFirstPage);
   const pages = preview.metadata?.pageCount;
 
   if (error) return <ErrorState title="Couldn't open the PDF" error={error} onRetry={refetch} />;
   if (canReadPdf && url) return <iframe src={url} title={file.name} className="block h-[80dvh] w-full" />;
+  if (!canReadPdf && (firstPage.error || !hasFirstPage)) {
+    return <Message title="Your browser can't show this PDF">Download it to open it with another program.</Message>;
+  }
   return (
     <div className="bg-sunken p-4">
       {firstPage.url ? (

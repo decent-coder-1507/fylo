@@ -3,11 +3,13 @@
 import { createBLAKE3 } from "hash-wasm";
 import { useStore } from "zustand";
 import { api } from "@/lib/api";
-import { createUploadQueue, isActive, type Upload, type UploadTransport } from "@/lib/upload-queue";
+import { createUploadQueue, isUnfinished, wouldBeLost, type Upload, type UploadTransport } from "@/lib/upload-queue";
 
 const STORAGE_KEY = "fylo-uploads";
 const TAB_KEY = "fylo-tab";
-const SAVE_EVERY_MS = 5_000;
+const REFRESH_EVERY_MS = 5_000;
+const SAVE_DELAY_MS = 1_000;
+const CLAIM_LIMIT_MS = 1_000;
 const READ_BYTES = 4 * 1024 * 1024;
 
 interface SavedUploads {
@@ -33,22 +35,60 @@ function writeSaved(change: (saved: SavedUploads) => void) {
   }
 }
 
-/** The same after a reload, and different in every tab */
-function tabId(): string {
+const lockName = (id: string) => `fylo-tab-${id}`;
+
+/** Holds a lock for as long as this tab is open. False means that another open tab has the same ID. */
+const holdLock = (id: string) =>
+  new Promise<boolean>((resolve) => {
+    // Only on https and localhost. A reload can come a moment before the old page has let go, so this waits a little.
+    if (!navigator.locks) return resolve(true);
+    navigator.locks
+      .request(lockName(id), { signal: AbortSignal.timeout(CLAIM_LIMIT_MS) }, () => {
+        resolve(true);
+        return new Promise(() => {});
+      })
+      .catch(() => resolve(false));
+  });
+
+/** Tells which saved lists belong to a tab that is still open. Browsers slow down the timers of hidden tabs, so the time alone can't tell. */
+async function findOpenTabs(saved: SavedUploads): Promise<string[]> {
+  const { held } = (await navigator.locks?.query()) ?? {};
+  const isOpen = ([id, { savedAt }]: [string, SavedUploads[string]]) =>
+    held ? held.some(({ name }) => name === lockName(id)) : Date.now() - savedAt < 6 * REFRESH_EVERY_MS;
+  return Object.entries(saved).filter(isOpen).map(([id]) => id);
+}
+
+/** An ID that stays the same after a reload. Duplicating a tab copies it, and the copy then needs its own. */
+async function claimTabId(): Promise<string> {
+  const newId = () => Math.random().toString(36).slice(2);
   try {
-    const id = sessionStorage.getItem(TAB_KEY) ?? Math.random().toString(36).slice(2);
+    let id = sessionStorage.getItem(TAB_KEY) ?? newId();
+    if (!(await holdLock(id))) {
+      id = newId();
+      await holdLock(id);
+    }
     sessionStorage.setItem(TAB_KEY, id);
     return id;
   } catch {
-    return "tab";
+    return newId();
   }
 }
 
-const save = (uploads: Upload[]) =>
+/** Unknown for a moment after the page opens. Nothing is saved until then. */
+let tab: string | undefined;
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+function saveNow() {
+  clearTimeout(saveTimer);
+  saveTimer = undefined;
+  if (!tab) return;
+  const id = tab;
+  const uploads = uploadQueue.store.getState().uploads.filter(isUnfinished);
   writeSaved((saved) => {
-    if (uploads.length) saved[tabId()] = { savedAt: Date.now(), uploads };
-    else delete saved[tabId()];
+    if (uploads.length) saved[id] = { savedAt: Date.now(), uploads };
+    else delete saved[id];
   });
+}
 
 const sha256 = async (data: Blob) => {
   const digest = await crypto.subtle.digest("SHA-256", await data.arrayBuffer());
@@ -95,7 +135,10 @@ const transport: UploadTransport = {
       const timer = setTimeout(done, ms);
       window.addEventListener("online", done);
     }),
-  save,
+  // Many small files change their state many times a second
+  save: () => {
+    saveTimer ??= setTimeout(saveNow, SAVE_DELAY_MS);
+  },
 };
 
 export const uploadQueue = createUploadQueue(transport);
@@ -104,26 +147,30 @@ export const useUploads = () => useStore(uploadQueue.store, (state) => state.upl
 let isWatching = false;
 
 /** Picks up what an earlier page left behind, and keeps this tab's list fresh so other tabs leave it alone. */
-export function startUploadQueue() {
+export async function startUploadQueue() {
   if (isWatching) return;
   isWatching = true;
 
-  const saved = readSaved();
-  const abandoned = Object.entries(saved).filter(([tab, { savedAt }]) => tab === tabId() || Date.now() - savedAt > 6 * SAVE_EVERY_MS);
-  if (abandoned.length) {
-    const uploads = abandoned.flatMap(([, entry]) => entry.uploads);
-    writeSaved((all) => {
-      abandoned.forEach(([tab]) => delete all[tab]);
-      all[tabId()] = { savedAt: Date.now(), uploads };
-    });
-    void uploadQueue.restore(uploads);
-  }
-
-  setInterval(() => {
-    const unfinished = uploadQueue.store.getState().uploads.filter(({ sessionId, status }) => sessionId && status !== "done");
-    if (unfinished.length) save(unfinished);
-  }, SAVE_EVERY_MS);
   window.addEventListener("beforeunload", (event) => {
-    if (uploadQueue.store.getState().uploads.some(isActive)) event.preventDefault();
+    if (uploadQueue.store.getState().uploads.some(wouldBeLost)) event.preventDefault();
   });
+  window.addEventListener("pagehide", saveNow);
+
+  const id = await claimTabId();
+  const saved = readSaved();
+  const open = await findOpenTabs(saved);
+  const abandoned = Object.entries(saved).filter(([other]) => other === id || !open.includes(other));
+  const uploads = abandoned.flatMap(([, entry]) => entry.uploads);
+  if (abandoned.length) {
+    writeSaved((all) => {
+      abandoned.forEach(([other]) => delete all[other]);
+      all[id] = { savedAt: Date.now(), uploads };
+    });
+    await uploadQueue.restore(uploads);
+  }
+  tab = id;
+  saveNow();
+  setInterval(() => {
+    if (uploadQueue.store.getState().uploads.some(isUnfinished)) saveNow();
+  }, REFRESH_EVERY_MS);
 }

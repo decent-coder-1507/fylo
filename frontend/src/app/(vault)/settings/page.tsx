@@ -155,9 +155,14 @@ function BackupSection() {
       toast.success(`Added ${count(added.files, "file")} and ${count(added.folders, "folder")}`, {
         description: skipped.files ? `${count(skipped.files, "file")} were already known.` : undefined,
       });
-      return refreshLists(queryClient);
     },
-    onError: (error) => toast.error("Nothing was restored", { description: errorMessage(error) }),
+    onError: (error) =>
+      toast.error("The restore did not finish", {
+        description: `${errorMessage(error)} You can safely start it again: it only adds what is missing.`,
+        duration: 12_000,
+      }),
+    // After a failure too, because a part may have been added
+    onSettled: () => refreshLists(queryClient),
   });
 
   return (

@@ -14,6 +14,8 @@ import { useShareLinks } from "@/lib/queries";
 import { readDownloadLimit, whyEnded } from "@/lib/share-state";
 
 const DAY = 24;
+/** Such an address means "this computer" to whoever opens it */
+const isOnlyHere = (url: string) => ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
 const LIFETIMES = [
   { hours: DAY, name: "1 day" },
   { hours: 7 * DAY, name: "7 days" },
@@ -63,6 +65,12 @@ export function ShareDialog({ file, onClose }: { file: { id: string; path: strin
             />
             <CopyButton text={created.shareUrl} label="Copy link" showLabel />
           </div>
+          {isOnlyHere(created.shareUrl) && (
+            <p className="mt-3 rounded-control bg-warn-soft px-3 py-2 text-warn text-pretty">
+              This link only opens on this computer, because Fylo runs here without a public address. Others can use it
+              once your server has one, as the setup guide describes.
+            </p>
+          )}
         </div>
       ) : (
         <form onSubmit={handleSubmit} noValidate className="space-y-4">

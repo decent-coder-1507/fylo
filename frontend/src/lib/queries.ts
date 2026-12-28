@@ -16,6 +16,17 @@ export const refreshLists = (queryClient: QueryClient) =>
     ),
   );
 
+const FILE_KEYS = ["file", "preview", "text", "made-image", "inline-url"];
+const FOLDER_KEYS = ["folder", "entries"];
+
+/** Forgets what was deleted, so that going back doesn't show it again. What is on screen asks the server once more. */
+export async function forgetDeleted(queryClient: QueryClient, kind: "file" | "folder", ids: string[]) {
+  const keys = kind === "file" ? FILE_KEYS : FOLDER_KEYS;
+  const isDeleted = ({ queryKey }: { queryKey: readonly unknown[] }) => keys.includes(queryKey[0] as string) && ids.includes(queryKey[1] as string);
+  queryClient.removeQueries({ predicate: isDeleted, type: "inactive" });
+  await queryClient.invalidateQueries({ predicate: isDeleted });
+}
+
 /** Uploads from the command line change the server's revision, which refreshes what is on screen. */
 export function useLiveLists() {
   const queryClient = useQueryClient();
@@ -91,6 +102,8 @@ export function useSearch(query: string, { all = false, folderId }: { all?: bool
     similar: meaning.data?.files.filter(({ id, searchScore }) => searchScore < 1 && !known.has(id)) ?? [],
     isLimited: byName.length >= limit,
     isLoading: names.isPending,
+    /** These are still the matches of an earlier text */
+    isOutdated: names.isPlaceholderData,
     isLookingForSimilar: meaning.isFetching,
     /** AI is on, but the server could only compare names */
     meaningFailed: meaning.isError || meaning.data?.mode === "keyword",

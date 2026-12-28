@@ -9,8 +9,16 @@ const CLOSING_MS = 150;
 /** Closes the dialog that an element is in, with its closing motion. */
 export const closeDialog = (element: Element) => element.closest("dialog")?.close();
 
+interface DialogProps {
+  title: string;
+  /** Runs at once when it is being closed, before the closing motion */
+  onClosing?: () => void;
+  onClose: () => void;
+  children: React.ReactNode;
+}
+
 /** Render it to open it. `onClose` runs after it has closed, and should stop rendering it. */
-export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+export function Dialog({ title, onClosing, onClose, children }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -30,7 +38,9 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
       aria-labelledby={titleId}
       className="dialog"
       onClose={(event) => {
-        if (event.target === ref.current) setTimeout(() => !ref.current?.open && onClose(), CLOSING_MS);
+        if (event.target !== ref.current) return;
+        onClosing?.();
+        setTimeout(() => !ref.current?.open && onClose(), CLOSING_MS);
       }}
       onPointerDown={(event) => event.target === ref.current && ref.current.close()}
     >

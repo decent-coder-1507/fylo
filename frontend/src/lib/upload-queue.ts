@@ -17,6 +17,8 @@ export interface Upload {
   /** The name to store. It holds the relative path when a whole directory was dropped. */
   path: string;
   size: number;
+  /** Tells a changed or different file with the same name and size apart */
+  lastModified: number;
   folderId: string | null;
   folderName: string;
   status: UploadStatus;
@@ -54,7 +56,7 @@ export interface UploadTransport {
   sendPart(sessionId: string, index: number, part: Blob, onProgress: OnProgress, signal: AbortSignal): Promise<unknown>;
   verify(sessionId: string): Promise<{ id: string; deduplicated: boolean }>;
   wait(ms: number): Promise<void>;
-  /** Remembers uploads that can go on after the page is closed */
+  /** Remembers what is not stored yet, for when the page is closed */
   save(uploads: Upload[]): void;
 }
 
@@ -65,6 +67,10 @@ const RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 16_000];
 
 const ACTIVE: UploadStatus[] = ["waiting", "checking", "sending", "saving"];
 export const isActive = (upload: Upload) => ACTIVE.includes(upload.status);
+/** Everything the person still expects to be stored, started or not */
+export const isUnfinished = ({ status, refused }: Upload) => status !== "done" && !refused;
+/** The page still holds these files, and closing it means choosing them again. */
+export const wouldBeLost = (upload: Upload) => isUnfinished(upload) && upload.status !== "interrupted";
 
 const responseOf = (error: unknown) => (error as { response?: { status?: number; data?: { code?: string } } })?.response;
 const statusOf = (error: unknown) => responseOf(error)?.status;
@@ -76,6 +82,9 @@ const mayPass = (error: unknown) => {
   return status === undefined || status >= 500 || status === 408 || status === 429;
 };
 
+const isSameFile = (upload: Upload, file: File) =>
+  file.name === upload.path.split("/").at(-1) && file.lastModified === upload.lastModified;
+
 export function createUploadQueue(transport: UploadTransport) {
   const store = createStore<{ uploads: Upload[] }>(() => ({ uploads: [] }));
   const files = new Map<string, File>();
@@ -84,7 +93,7 @@ export function createUploadQueue(transport: UploadTransport) {
 
   const find = (key: string) => store.getState().uploads.find((upload) => upload.key === key);
   const remember = () => {
-    transport.save(store.getState().uploads.filter((upload) => upload.sessionId && upload.status !== "done"));
+    transport.save(store.getState().uploads.filter(isUnfinished));
   };
   const update = (key: string, change: Partial<Upload>) => {
     store.setState(({ uploads }) => ({
@@ -126,6 +135,11 @@ export function createUploadQueue(transport: UploadTransport) {
         : transport.createSession({ fileName: path, size, mimeType: file.type || "application/octet-stream", folderId, checksum }),
     );
     sessionId = session.id;
+    if (signal.aborted) {
+      // Cancelled before the session was known, so nothing else would remove it
+      transport.deleteSession(sessionId).catch(() => {});
+      signal.throwIfAborted();
+    }
     update(key, { sessionId });
     if (session.fileId) return update(key, { status: "done", progress: 1, fileId: session.fileId });
 
@@ -165,6 +179,7 @@ export function createUploadQueue(transport: UploadTransport) {
       status: "done",
       progress: 1,
       part: undefined,
+      pausing: false,
       fileId: stored.id,
       note: stored.deduplicated ? "The same content was already stored here" : undefined,
     });
@@ -194,7 +209,7 @@ export function createUploadQueue(transport: UploadTransport) {
     }
   }
 
-  return {
+  const queue = {
     store,
 
     add(chosen: { file: File; path: string }[], folder: { id: string | null; name: string }, maxBytes: number) {
@@ -206,6 +221,7 @@ export function createUploadQueue(transport: UploadTransport) {
           key,
           path,
           size: file.size,
+          lastModified: file.lastModified,
           folderId: folder.id,
           folderName: folder.name,
           status: tooLarge ? "failed" : "waiting",
@@ -215,6 +231,7 @@ export function createUploadQueue(transport: UploadTransport) {
         };
       });
       store.setState(({ uploads }) => ({ uploads: [...uploads, ...added] }));
+      remember();
       startWaiting();
     },
 
@@ -239,6 +256,9 @@ export function createUploadQueue(transport: UploadTransport) {
     async resumeWith(key: string, file: File) {
       const upload = find(key)!;
       if (file.size !== upload.size) return update(key, { note: "This is a different file. Its size is not the same." });
+      if (!upload.checksum && !isSameFile(upload, file)) {
+        return update(key, { note: "This is a different file, or it was changed. To store it, cancel this upload and add the file again." });
+      }
       if (upload.checksum) {
         update(key, { status: "checking", progress: 0, note: undefined });
         const checksum = await transport
@@ -253,6 +273,24 @@ export function createUploadQueue(transport: UploadTransport) {
       startWaiting();
     },
 
+    /** The same for many files at once. Returns how many of the interrupted uploads found their file. */
+    resumeWithMany(chosen: File[]): number {
+      const left = [...chosen];
+      let found = 0;
+      for (const upload of store.getState().uploads.filter(({ status }) => status === "interrupted")) {
+        const index = left.findIndex((file) => file.size === upload.size && isSameFile(upload, file));
+        if (index < 0) continue;
+        found++;
+        void queue.resumeWith(upload.key, left.splice(index, 1)[0]);
+      }
+      return found;
+    },
+
+    /** Gives up on everything an earlier page left behind. */
+    discardInterrupted() {
+      for (const { key, status } of store.getState().uploads) if (status === "interrupted") queue.cancel(key);
+    },
+
     /** Stops an upload and removes the parts that are already stored. */
     cancel(key: string) {
       const upload = find(key);
@@ -260,8 +298,19 @@ export function createUploadQueue(transport: UploadTransport) {
       files.delete(key);
       store.setState(({ uploads }) => ({ uploads: uploads.filter((other) => other.key !== key) }));
       remember();
-      // If this fails, the parts stay in Telegram without a file. The next upload is not affected.
-      if (upload?.sessionId && upload.status !== "done") transport.deleteSession(upload.sessionId).catch(() => {});
+      if (!upload?.sessionId || upload.status === "done") return;
+      const { sessionId } = upload;
+      transport.deleteSession(sessionId).catch(async (error) => {
+        // Otherwise the parts stay in Telegram without a file. The next upload is not affected.
+        if (statusOf(error) !== 409) return;
+        const { fileId } = await transport.getSession(sessionId);
+        const stored: Upload = {
+          ...upload, status: "done", progress: 1, part: undefined, pausing: false, fileId: fileId ?? undefined,
+          key: `upload-${++lastKey}`, // The cancelled run may still report under the old one
+          note: "It was already stored when you cancelled. Delete the file if you don't want it.",
+        };
+        store.setState(({ uploads }) => ({ uploads: [...uploads, stored] }));
+      }).catch(() => {});
     },
 
     clearFinished() {
@@ -272,8 +321,9 @@ export function createUploadQueue(transport: UploadTransport) {
     async restore(saved: Upload[]) {
       const unfinished = await Promise.all(
         saved.map(async (upload) => {
+          if (!upload.sessionId) return true;
           try {
-            const session = await transport.getSession(upload.sessionId!);
+            const session = await transport.getSession(upload.sessionId);
             return !session.fileId && session.status !== "COMPLETED";
           } catch (error) {
             return statusOf(error) !== 404;
@@ -289,6 +339,7 @@ export function createUploadQueue(transport: UploadTransport) {
       remember();
     },
   };
+  return queue;
 }
 
 export type UploadQueue = ReturnType<typeof createUploadQueue>;

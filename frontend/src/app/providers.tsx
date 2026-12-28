@@ -13,7 +13,10 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     () =>
       new QueryClient({
         defaultOptions: {
+          // The server is often on this computer or network, which works without the internet
+          mutations: { networkMode: "always" },
           queries: {
+            networkMode: "always",
             staleTime: 30_000,
             // Asking again only helps when the server or the connection had a problem
             retry: (failures, error) => failures < 1 && !(isAxiosError(error) && (error.response?.status ?? 500) < 500),

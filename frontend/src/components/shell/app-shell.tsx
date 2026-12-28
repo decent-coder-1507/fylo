@@ -11,7 +11,7 @@ import { startUploadQueue } from "@/lib/uploads";
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   useLiveLists();
-  useEffect(startUploadQueue, []);
+  useEffect(() => void startUploadQueue(), []);
 
   useEffect(() => {
     const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files");

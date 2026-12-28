@@ -57,7 +57,6 @@ function useNeighbours(file?: FileDetails) {
 
 export default function FileView({ id }: { id: string }) {
   const router = useRouter();
-  const queryClient = useQueryClient();
   const { data: file, error, refetch } = useFile(id);
   const { data: status } = useStatus();
   const aiEnabled = status?.ai.enabled ?? false;
@@ -79,7 +78,7 @@ export default function FileView({ id }: { id: string }) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [previous, next, router]);
 
-  if (error && !file) {
+  if (error && (!file || isNotFound(error))) {
     return isNotFound(error) ? (
       <EmptyState title="This file doesn't exist" action={<Link href="/folders" className={buttonClass()}>All folders</Link>}>
         It was deleted, or the address is wrong.
@@ -153,9 +152,8 @@ export default function FileView({ id }: { id: string }) {
       <FileDialogs
         dialog={dialog}
         onClose={() => setDialog(null)}
-        onDeleted={() => {
-          queryClient.removeQueries({ queryKey: ["file", id] });
-          router.replace(folderHref(folder.id, directory));
+        onDeleted={(_, wasClosed) => {
+          if (!wasClosed) router.replace(folderHref(folder.id, directory));
         }}
       />
     </>

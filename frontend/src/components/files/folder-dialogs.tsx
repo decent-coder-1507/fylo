@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { closeDialog, Dialog, DialogActions } from "@/components/ui/dialog";
@@ -9,7 +10,7 @@ import { Field } from "@/components/ui/field";
 import { createFolder, deleteFolder, renameFolder } from "@/lib/api";
 import { errorMessage } from "@/lib/error-message";
 import { count } from "@/lib/format";
-import { useListMutation } from "@/lib/queries";
+import { forgetDeleted, useListMutation } from "@/lib/queries";
 
 const MAX_NAME = 128; // Telegram's limit for the name of a channel
 
@@ -81,6 +82,7 @@ export function DeleteFolderDialog({ folder, fileCount, onClose }: DeleteFolderD
   const router = useRouter();
   const [typed, setTyped] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
+  const queryClient = useQueryClient();
   const remove = useListMutation(() => deleteFolder(folder.id));
 
   const handleSubmit = (event: React.FormEvent) => {
@@ -92,6 +94,7 @@ export function DeleteFolderDialog({ folder, fileCount, onClose }: DeleteFolderD
         toast(`Deleted the folder ${folder.name}`);
         onClose();
         router.push("/folders");
+        void forgetDeleted(queryClient, "folder", [folder.id]);
       },
       onError: (error) => setProblem(errorMessage(error)),
     });
