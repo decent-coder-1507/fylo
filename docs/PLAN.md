@@ -112,6 +112,20 @@ New in the CLI: `fylo folders`, `download`, `restore`, `doctor` (with `--deep` a
 | `doctor --fix` could unpack the only good `.gz` copy before repairing its damaged duplicates | The duplicates could no longer be repaired |
 | An intact file whose size was recorded wrong could not be repaired | It counted as damaged and could not be opened |
 
+### Fixed on 28 December 2026, after two independent reviews
+
+| Problem | Effect |
+|---|---|
+| Files that were still waiting when the page was closed were forgotten | Nobody was told that they were never stored. They are now listed and can be chosen again together |
+| "Lock this browser" locked only one tab | Other open tabs still showed the vault. All tabs now lock |
+| "Try again" for a failed preview always failed | It now works |
+| Enter in the search could open a result of an earlier text | It now opens the full results until the list is up to date |
+| Closing the delete dialog did not stop the delete at once | It now stops after the files that are already being deleted |
+| Cancelling a large upload could leave a part in Telegram | The part is now deleted |
+| `doctor` stopped when a channel had been deleted in Telegram | It now reports the files in it as missing and goes on |
+| The Android action reported success when a file could not be sent | The step now fails |
+| The Docker container could not be reached from outside | It now listens on the published port, and CI checks that |
+
 ### Tested on a real Telegram account
 
 On 26 December 2026, in a private test folder that was deleted afterwards: six files, including an image, an empty file and an 11 MB file in two parts. Upload, a second sync that uploads nothing, restore, and a full checksum comparison all worked. Deleting one of two identical images kept the message they share, and replacing or deleting a file removed only its own messages.
@@ -126,15 +140,18 @@ On 26 December 2026, in a private test folder that was deleted afterwards: six f
 - Parts of uploads that were never finished stay in Telegram until the upload is dropped.
 - Files that an older version stored as one large message are still loaded into memory whole.
 
-**Misleading or missing in the web app**
-- There is no page for chat across files, and none for search on its own.
-- Files cannot be deleted, renamed or moved.
-- The Parse, Summarize, Tagging and Index steps are a timer.
-- Share links cannot be listed or revoked.
+**Never tried for real**
+- AI with a real Gemini key.
+- The Android action with a real Telegram bot.
+- Files over 100 MB on a real Telegram account.
+
+**Missing in the web app**
+- Chat across files. Questions can only be asked about one file.
+- A trash. Deleting is final.
 
 **Project upkeep**
-- `npm audit` lists 11 known vulnerabilities in the backend, none critical, down from 35 with 3 critical. The rest have no safe update yet: they are inside the Telegram library, the Prisma command-line tool and two small tools. The web app and the CLI have none.
-- CI is written but has not run yet, because nothing has been pushed.
+- `npm audit` lists 7 known vulnerabilities in the backend and 3 in the Android action, all rated high. None has a safe update yet. They are in the part of the Telegram library that reads HTML, which Fylo never uses, and in the Prisma command-line tool, which only sees the project's own files and database. The web app and the CLI have none.
+- CI runs every test on Linux, and the CLI on Windows and macOS too. It also builds the Docker image and starts it.
 
 ## The plan
 
@@ -168,7 +185,7 @@ Done:
 - AI is off until a key is added.
 - `npm run setup` and `npm start`, or `docker compose up`. The database is prepared when the server starts.
 - An accurate landing page and README.
-- The Docker image is fixed: it could not start before. A full `docker compose up` still has to be tried.
+- The Docker image works: it could not start before. CI starts it and opens it from outside the container.
 
 Left:
 - Extract text at upload, not from a Telegram download.
@@ -208,7 +225,7 @@ Left:
 
 ## Design
 
-The current look is clean, but it is a generic dashboard. Large decorative cards push the files off the first screen, much of the text is 10 to 11 pixels, and labels such as "TG ID: 100" show internal details.
+This was the plan for the new web app. The old one was a generic dashboard: large decorative cards pushed the files off the first screen, and much of the text was 10 to 11 pixels. Everything below is built except project pages, undo, highlighted passages, and access tokens in the settings.
 
 | Area | Change |
 |---|---|

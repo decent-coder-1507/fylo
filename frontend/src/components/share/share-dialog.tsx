@@ -67,8 +67,8 @@ export function ShareDialog({ file, onClose }: { file: { id: string; path: strin
           </div>
           {isOnlyHere(created.shareUrl) && (
             <p className="mt-3 rounded-control bg-warn-soft px-3 py-2 text-warn text-pretty">
-              This link only opens on this computer, because Fylo runs here without a public address. Others can use it
-              once your server has one, as the setup guide describes.
+              This link only opens on this computer. To make links that work for others, open Fylo at a public address.
+              The README shows how to set one up.
             </p>
           )}
         </div>

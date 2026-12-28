@@ -38,7 +38,7 @@ function describe({ status, progress, part, pausing, note, folderName, size, ses
     case "paused":
       return `Paused at ${percent(progress)}`;
     case "interrupted":
-      return note ?? `${sessionId ? "Interrupted" : "Not sent yet"} when the page was closed. Choose the same file to go on.`;
+      return note ?? (sessionId ? "Interrupted when the page was closed" : "Not sent yet when the page was closed");
     case "failed":
       return note ?? "Failed";
     case "done":
