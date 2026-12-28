@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { Breadcrumbs, folderHref } from "@/components/files/breadcrumbs";
 import { FileDialogs, type FileDialog } from "@/components/files/file-dialogs";
 import { FileTable } from "@/components/files/file-table";
-import { DeleteFolderDialog, FolderNameDialog } from "@/components/files/folder-dialogs";
+import { FolderNameDialog } from "@/components/files/folder-dialogs";
 import { PageHeader } from "@/components/page-header";
 import { Button, buttonClass } from "@/components/ui/button";
 import { CopyLine } from "@/components/ui/copy-button";
@@ -22,6 +22,7 @@ import { errorMessage } from "@/lib/error-message";
 import { count, formatBytes } from "@/lib/format";
 import { useEntries, useFolder, useStatus, useTelegramProblem } from "@/lib/queries";
 import { runLimited } from "@/lib/run-limited";
+import { changeOf, useDelete } from "@/lib/trash";
 import { uploadQueue } from "@/lib/uploads";
 import { useDelayed } from "@/lib/use-delayed";
 
@@ -47,7 +48,8 @@ function Level({ id, path }: { id: string; path: string }) {
   const appliedFilter = useDelayed(filter.trim(), FILTER_DELAY_MS);
   const [selected, setSelected] = useState<Map<string, FileSummary>>(new Map());
   const [dialog, setDialog] = useState<FileDialog | null>(null);
-  const [folderDialog, setFolderDialog] = useState<"rename" | "delete" | null>(null);
+  const [isRenaming, setIsRenaming] = useState(false);
+  const remove = useDelete();
 
   const entries = useEntries(id, { path, sort: sort.key, dir: sort.direction, q: appliedFilter });
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = entries;
@@ -89,10 +91,15 @@ function Level({ id, path }: { id: string; path: string }) {
     );
   };
 
+  const handleDelete = (chosen: FileSummary[]) =>
+    remove.mutate(changeOf(chosen), {
+      onSuccess: () => setSelected((old) => new Map([...old].filter(([fileId]) => !chosen.some((file) => file.id === fileId)))),
+    });
+
   if (folderError && (!folder || isNotFound(folderError))) {
     return isNotFound(folderError) ? (
       <EmptyState title="This folder doesn't exist" action={<Link href="/folders" className={buttonClass()}>All folders</Link>}>
-        It may have been deleted.
+        If it was deleted, it may still be in the <Link href="/trash" className="text-accent underline underline-offset-2">trash</Link>.
       </EmptyState>
     ) : (
       <ErrorState title="Couldn't open this folder" error={folderError} onRetry={refetch} />
@@ -121,10 +128,14 @@ function Level({ id, path }: { id: string; path: string }) {
         {!isEmpty && uploadButton}
         {id !== NO_FOLDER && folder && !segments.length && (
           <Menu label="Folder actions" icon={<MoreHorizontal aria-hidden />}>
-            <MenuItem icon={<Pencil aria-hidden />} onSelect={() => setFolderDialog("rename")}>
+            <MenuItem icon={<Pencil aria-hidden />} onSelect={() => setIsRenaming(true)}>
               Rename folder
             </MenuItem>
-            <MenuItem icon={<Trash2 aria-hidden />} danger onSelect={() => setFolderDialog("delete")}>
+            <MenuItem
+              icon={<Trash2 aria-hidden />}
+              danger
+              onSelect={() => remove.mutate({ ...changeOf([], [folder]), page: `/folders/${id}`, parentPage: "/folders" })}
+            >
               Delete folder
             </MenuItem>
           </Menu>
@@ -157,8 +168,8 @@ function Level({ id, path }: { id: string; path: string }) {
                     <Download aria-hidden className="size-4" />
                     Download
                   </Button>
-                  <Button onClick={() => setDialog({ kind: "delete", files: [...selected.values()] })}>
-                    <Trash2 aria-hidden className="size-4" />
+                  <Button onClick={() => handleDelete([...selected.values()])} loading={remove.isPending}>
+                    {!remove.isPending && <Trash2 aria-hidden className="size-4" />}
                     Delete
                   </Button>
                   <Button variant="quiet" onClick={() => setSelected(new Map())}>
@@ -238,6 +249,7 @@ function Level({ id, path }: { id: string; path: string }) {
               onSelect={setSelected}
               onAction={setDialog}
               onDownload={handleDownload}
+              onDelete={handleDelete}
             />
           )}
           {isFetchingNextPage && (
@@ -254,15 +266,8 @@ function Level({ id, path }: { id: string; path: string }) {
         </>
       )}
 
-      <FileDialogs
-        dialog={dialog}
-        onClose={() => setDialog(null)}
-        onDeleted={(ids) => setSelected((old) => new Map([...old].filter(([fileId]) => !ids.includes(fileId))))}
-      />
-      {folderDialog === "rename" && folder && <FolderNameDialog folder={folder} onClose={() => setFolderDialog(null)} />}
-      {folderDialog === "delete" && folder && (
-        <DeleteFolderDialog folder={folder} fileCount={folder.fileCount} onClose={() => setFolderDialog(null)} />
-      )}
+      <FileDialogs dialog={dialog} onClose={() => setDialog(null)} />
+      {isRenaming && folder && <FolderNameDialog folder={folder} onClose={() => setIsRenaming(false)} />}
     </div>
   );
 }

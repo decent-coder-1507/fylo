@@ -10,6 +10,7 @@ const GO_TO: Record<string, { name: string; href: string }> = {
   h: { name: "Home", href: "/dashboard" },
   f: { name: "Files", href: "/folders" },
   l: { name: "Share links", href: "/shares" },
+  t: { name: "Trash", href: "/trash" },
   s: { name: "Settings", href: "/settings" },
 };
 
@@ -20,7 +21,7 @@ const LIST_KEYS: [string, string][] = [
   ["Ctrl A", "Select all loaded files"],
   ["Enter", "Open"],
   ["F2", "Rename or move"],
-  ["Delete", "Delete"],
+  ["Delete", "Move to the trash"],
   ["Backspace", "Up one level"],
 ];
 

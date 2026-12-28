@@ -11,7 +11,7 @@ export const useStatus = () =>
 /** Everything that lists files or folders. Other keys, such as previews, don't change when a file is added. */
 export const refreshLists = (queryClient: QueryClient, deletedFolder?: string) =>
   Promise.all(
-    ["folders", "folder", "entries", "overview", "search", "shares"].map((key) =>
+    ["folders", "folder", "entries", "overview", "search", "shares", "trash"].map((key) =>
       queryClient.invalidateQueries({ queryKey: [key], predicate: ({ queryKey }) => !deletedFolder || queryKey[1] !== deletedFolder }),
     ),
   );
@@ -19,16 +19,26 @@ export const refreshLists = (queryClient: QueryClient, deletedFolder?: string) =
 const FILE_KEYS = ["file", "preview", "text", "made-image", "inline-url"];
 const FOLDER_KEYS = ["folder", "entries"];
 
+/** Finds what is known about single files and folders. */
+const about = ({ files, folders }: api.TrashSelection) => {
+  const ids = { file: new Set(files), folder: new Set(folders) };
+  return ({ queryKey: [key, id] }: { queryKey: readonly unknown[] }) =>
+    (FILE_KEYS.includes(key as string) && ids.file.has(id as string)) || (FOLDER_KEYS.includes(key as string) && ids.folder.has(id as string));
+};
+
 /**
- * Forgets what was deleted, so that going back doesn't show it again. What is still on screen asks the server
- * once more, unless that page is about to be left: it would say "doesn't exist" for a moment.
+ * Forgets what was deleted, so that going back doesn't show it again. What is still on screen is only marked as old,
+ * because its page is about to be left, and would say "doesn't exist" for a moment.
  */
-export async function forgetDeleted(queryClient: QueryClient, kind: "file" | "folder", ids: string[], { isLeaving }: { isLeaving: boolean }) {
-  const keys = kind === "file" ? FILE_KEYS : FOLDER_KEYS;
-  const isDeleted = ({ queryKey }: { queryKey: readonly unknown[] }) => keys.includes(queryKey[0] as string) && ids.includes(queryKey[1] as string);
-  queryClient.removeQueries({ predicate: isDeleted, type: "inactive" });
-  await queryClient.invalidateQueries({ predicate: isDeleted, refetchType: isLeaving ? "none" : "active" });
+export function forgetDeleted(queryClient: QueryClient, deleted: api.TrashSelection) {
+  const predicate = about(deleted);
+  queryClient.removeQueries({ predicate, type: "inactive" });
+  void queryClient.invalidateQueries({ predicate, refetchType: "none" });
 }
+
+/** A page that said "doesn't exist" shows the file again. */
+export const refreshRestored = (queryClient: QueryClient, restored: api.TrashSelection) =>
+  queryClient.invalidateQueries({ predicate: about(restored) });
 
 /** Uploads from the command line change the server's revision, which refreshes what is on screen. */
 export function useLiveLists() {
@@ -59,6 +69,22 @@ export const useEntries = (folderId: string, query: api.EntryQuery) =>
 export const useFile = (id: string) => useQuery({ queryKey: ["file", id], queryFn: () => api.getFile(id) });
 export const useShareLinks = (fileId?: string) =>
   useQuery({ queryKey: ["shares", fileId ?? "all"], queryFn: () => api.getShareLinks(fileId) });
+
+export const useTrash = () =>
+  useInfiniteQuery({
+    queryKey: ["trash"],
+    queryFn: ({ pageParam }) => api.getTrash(pageParam),
+    initialPageParam: 1,
+    getNextPageParam: (page) => page.nextPage,
+  });
+
+/** The copies of the index that this server made */
+export const useBackupState = (enabled = true) =>
+  useQuery({ queryKey: ["backup-state"], queryFn: api.getBackupState, enabled, refetchInterval: 60_000 });
+
+/** Copies of the index in this Telegram account. It asks Telegram, so only when they are needed. */
+export const useFoundBackups = (enabled = true) =>
+  useQuery({ queryKey: ["found-backups"], queryFn: api.findBackups, enabled, retry: false });
 
 /** Why files can't be sent or opened right now. Null while Telegram is connected, or about to be. */
 export function useTelegramProblem(): string | null {

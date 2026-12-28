@@ -24,6 +24,7 @@ import { formatBytes, formatDate, formatFullDate, splitPath } from "@/lib/format
 import { useFile, useShareLinks, useStatus, useTelegramProblem } from "@/lib/queries";
 import { whyEnded } from "@/lib/share-state";
 import { canUseShortcut } from "@/lib/shortcuts";
+import { changeOf, useDelete } from "@/lib/trash";
 
 const isWaiting = (status?: string) => status === "PENDING" || status === "PROCESSING";
 
@@ -64,6 +65,7 @@ export default function FileView({ id }: { id: string }) {
   const telegramProblem = useTelegramProblem();
   const { previous, next } = useNeighbours(file);
   const [dialog, setDialog] = useState<FileDialog | null>(null);
+  const remove = useDelete();
   const download = useMutation({
     mutationFn: () => downloadFile(id),
     onError: (failure) => toast.error("Couldn't start the download", { description: errorMessage(failure) }),
@@ -81,7 +83,7 @@ export default function FileView({ id }: { id: string }) {
   if (error && (!file || isNotFound(error))) {
     return isNotFound(error) ? (
       <EmptyState title="This file doesn't exist" action={<Link href="/folders" className={buttonClass()}>All folders</Link>}>
-        It was deleted, or the address is wrong.
+        If it was deleted, it may still be in the <Link href="/trash" className="text-accent underline underline-offset-2">trash</Link>.
       </EmptyState>
     ) : (
       <ErrorState title="Couldn't open this file" error={error} onRetry={refetch} />
@@ -108,7 +110,11 @@ export default function FileView({ id }: { id: string }) {
           <MenuItem icon={<Pencil aria-hidden />} onSelect={() => setDialog({ kind: "rename", file })}>
             Rename or move
           </MenuItem>
-          <MenuItem icon={<Trash2 aria-hidden />} danger onSelect={() => setDialog({ kind: "delete", files: [file] })}>
+          <MenuItem
+            icon={<Trash2 aria-hidden />}
+            danger
+            onSelect={() => remove.mutate({ ...changeOf([file]), page: `/files/${id}`, parentPage: folderHref(folder.id, directory) })}
+          >
             Delete
           </MenuItem>
         </Menu>
@@ -149,13 +155,7 @@ export default function FileView({ id }: { id: string }) {
         </div>
       </div>
 
-      <FileDialogs
-        dialog={dialog}
-        onClose={() => setDialog(null)}
-        onDeleted={(_, wasClosed) => {
-          if (!wasClosed) router.replace(folderHref(folder.id, directory));
-        }}
-      />
+      <FileDialogs dialog={dialog} onClose={() => setDialog(null)} />
     </>
   );
 }

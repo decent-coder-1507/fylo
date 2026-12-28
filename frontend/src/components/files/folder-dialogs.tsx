@@ -2,15 +2,12 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { closeDialog, Dialog, DialogActions } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
-import { createFolder, deleteFolder, renameFolder } from "@/lib/api";
+import { createFolder, renameFolder } from "@/lib/api";
 import { errorMessage } from "@/lib/error-message";
-import { count } from "@/lib/format";
-import { forgetDeleted, refreshLists, useListMutation } from "@/lib/queries";
+import { useListMutation } from "@/lib/queries";
 
 const MAX_NAME = 128; // Telegram's limit for the name of a channel
 
@@ -65,67 +62,6 @@ export function FolderNameDialog({ folder, onClose }: FolderNameDialogProps) {
           </Button>
           <Button type="submit" variant="primary" loading={save.isPending}>
             {folder ? "Rename" : "Create folder"}
-          </Button>
-        </DialogActions>
-      </form>
-    </Dialog>
-  );
-}
-
-interface DeleteFolderDialogProps {
-  folder: { id: string; name: string };
-  fileCount: number;
-  onClose: () => void;
-}
-
-export function DeleteFolderDialog({ folder, fileCount, onClose }: DeleteFolderDialogProps) {
-  const router = useRouter();
-  const [typed, setTyped] = useState("");
-  const [problem, setProblem] = useState<string | null>(null);
-  const queryClient = useQueryClient();
-  const remove = useMutation({
-    mutationFn: () => deleteFolder(folder.id),
-    // These also run when the dialog was closed in the meantime. Callbacks given to mutate() don't.
-    onSuccess: () => {
-      toast(`Deleted the folder ${folder.name}`);
-      if (window.location.pathname === `/folders/${folder.id}`) router.push("/folders");
-      void forgetDeleted(queryClient, "folder", [folder.id], { isLeaving: true });
-    },
-    onSettled: (_, error) => refreshLists(queryClient, error ? undefined : folder.id),
-  });
-
-  const handleSubmit = (event: React.FormEvent) => {
-    event.preventDefault();
-    if (typed.trim() !== folder.name) return setProblem("This is not the folder's name.");
-    setProblem(null);
-    remove.mutate(undefined, {
-      onSuccess: onClose,
-      onError: (error) => setProblem(errorMessage(error)),
-    });
-  };
-
-  return (
-    <Dialog title={`Delete ${folder.name}?`} onClose={onClose}>
-      <form onSubmit={handleSubmit} noValidate>
-        <p className="mb-4 text-pretty">
-          {fileCount > 0
-            ? `This permanently deletes ${count(fileCount, "file")}, their share links and the folder's channel in Telegram. It can't be undone.`
-            : "This permanently deletes the folder and its channel in Telegram. It can't be undone."}
-        </p>
-        <Field
-          label={`Enter ${folder.name} to confirm`}
-          value={typed}
-          onChange={(event) => setTyped(event.target.value)}
-          autoFocus
-          autoComplete="off"
-          error={problem}
-        />
-        <DialogActions>
-          <Button variant="quiet" onClick={(event) => closeDialog(event.currentTarget)}>
-            Cancel
-          </Button>
-          <Button type="submit" variant="danger" loading={remove.isPending}>
-            Delete folder
           </Button>
         </DialogActions>
       </form>

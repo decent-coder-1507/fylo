@@ -1,18 +1,18 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { BackupSection } from "@/components/backup/backup-section";
 import { PageHeader } from "@/components/page-header";
 import SignInForm from "@/components/telegram/sign-in-form";
 import { Button } from "@/components/ui/button";
 import { closeDialog, Dialog, DialogActions } from "@/components/ui/dialog";
-import { exportIndex, importIndex, signOutOfTelegram } from "@/lib/api";
+import { signOutOfTelegram } from "@/lib/api";
 import { setAccessToken } from "@/lib/access-token";
 import { errorMessage } from "@/lib/error-message";
 import { count, formatBytes } from "@/lib/format";
 import { setSingleKeyShortcuts, singleKeyShortcutsEnabled } from "@/lib/shortcuts";
-import { refreshLists, useOverview, useStatus } from "@/lib/queries";
+import { useOverview, useStatus } from "@/lib/queries";
 import { setTheme, useTheme, type ThemeChoice } from "@/lib/theme";
 
 export default function SettingsPage() {
@@ -21,7 +21,9 @@ export default function SettingsPage() {
       <PageHeader title="Settings" />
       <TelegramSection />
       <StorageSection />
-      <BackupSection />
+      <Section id="backup" title="Index backup">
+        <BackupSection />
+      </Section>
       <AiSection />
       <BrowserSection />
       <AboutSection />
@@ -121,76 +123,6 @@ function StorageSection() {
         To check that every stored file is still complete, run <code className="font-mono text-caption">fylo doctor</code>{" "}
         on the command line. With <code className="font-mono text-caption">--deep</code> it also reads the content of each file.
       </p>
-    </Section>
-  );
-}
-
-function BackupSection() {
-  const queryClient = useQueryClient();
-  const input = useRef<HTMLInputElement>(null);
-
-  const backUp = useMutation({
-    mutationFn: async () => {
-      const url = URL.createObjectURL(await exportIndex());
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `fylo-index-${new Date().toISOString().slice(0, 10)}.json`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    },
-    onError: (error) => toast.error(errorMessage(error)),
-  });
-
-  const restore = useMutation({
-    mutationFn: async (file: File) => {
-      let index: unknown;
-      try {
-        index = JSON.parse(await file.text());
-      } catch {
-        throw new Error("This is not a Fylo index file.");
-      }
-      return importIndex(index);
-    },
-    onSuccess: ({ added, skipped }) => {
-      toast.success(`Added ${count(added.files, "file")} and ${count(added.folders, "folder")}`, {
-        description: skipped.files ? `${count(skipped.files, "file")} were already known.` : undefined,
-      });
-    },
-    onError: (error) =>
-      toast.error("The restore did not finish", {
-        description: `${errorMessage(error)} You can safely start it again: it only adds what is missing.`,
-        duration: 12_000,
-      }),
-    // After a failure too, because a part may have been added
-    onSettled: () => refreshLists(queryClient),
-  });
-
-  return (
-    <Section id="backup" title="Index backup">
-      <p className="text-pretty">
-        Telegram holds your files, but only this server&apos;s database knows which message belongs to which file. Keep a
-        copy of that index somewhere else. Without it, a lost database means files without names or folders.
-      </p>
-      <div className="mt-4 flex flex-wrap gap-2">
-        <Button onClick={() => backUp.mutate()} loading={backUp.isPending}>
-          Download backup
-        </Button>
-        <Button variant="quiet" onClick={() => input.current!.click()} loading={restore.isPending}>
-          Restore from a backup
-        </Button>
-        <input
-          ref={input}
-          type="file"
-          accept=".json,application/json"
-          hidden
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = "";
-            if (file) restore.mutate(file);
-          }}
-        />
-      </div>
-      <p className="mt-2 text-ink-2">Restoring only adds what is missing. It never changes or removes anything.</p>
     </Section>
   );
 }

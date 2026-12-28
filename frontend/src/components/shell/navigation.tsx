@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Folder, Home, Link2, Search, Settings } from "lucide-react";
+import { Folder, Home, Link2, Search, Settings, Trash2 } from "lucide-react";
 import { Logo } from "@/components/logo";
 import { openSearch } from "@/components/search/search-dialog";
 import { useFolders } from "@/lib/queries";
@@ -68,6 +68,9 @@ export function SideNav() {
         )}
         <SideLink href="/shares" icon={<Link2 aria-hidden />}>
           Share links
+        </SideLink>
+        <SideLink href="/trash" icon={<Trash2 aria-hidden />}>
+          Trash
         </SideLink>
       </div>
 

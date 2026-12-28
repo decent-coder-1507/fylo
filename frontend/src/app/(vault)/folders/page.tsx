@@ -3,19 +3,21 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Folder, FolderOpen, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
-import { DeleteFolderDialog, FolderNameDialog } from "@/components/files/folder-dialogs";
+import { FolderNameDialog } from "@/components/files/folder-dialogs";
 import { PageHeader } from "@/components/page-header";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClass } from "@/components/ui/button";
 import { Menu, MenuItem } from "@/components/ui/menu";
 import { EmptyState, ErrorState, RowsSkeleton } from "@/components/ui/states";
 import type { FolderSummary } from "@/lib/api";
-import { count, formatDate, formatFullDate } from "@/lib/format";
+import { formatDate, formatFullDate } from "@/lib/format";
 import { useFolders, useOverview } from "@/lib/queries";
+import { changeOf, useDelete } from "@/lib/trash";
 
 export default function FoldersPage() {
   const { data: folders, error, refetch } = useFolders();
   const { data: overview } = useOverview();
-  const [dialog, setDialog] = useState<{ kind: "new" } | { kind: "rename" | "delete"; folder: FolderSummary } | null>(null);
+  const [dialog, setDialog] = useState<{ kind: "new" } | { kind: "rename"; folder: FolderSummary } | null>(null);
+  const remove = useDelete();
   const close = () => setDialog(null);
 
   const newFolder = (
@@ -29,7 +31,13 @@ export default function FoldersPage() {
 
   return (
     <>
-      <PageHeader title="Files">{folders && folders.length > 0 && newFolder}</PageHeader>
+      <PageHeader title="Files">
+        {/* The bar at the bottom of a phone has no room for it */}
+        <Link href="/trash" className={`${buttonClass("quiet")} wide:hidden`}>
+          Trash
+        </Link>
+        {folders && folders.length > 0 && newFolder}
+      </PageHeader>
 
       {error && !folders ? (
         <ErrorState title="Couldn't load your folders" error={error} onRetry={refetch} />
@@ -75,7 +83,7 @@ export default function FoldersPage() {
                       <MenuItem icon={<Pencil aria-hidden />} onSelect={() => setDialog({ kind: "rename", folder })}>
                         Rename
                       </MenuItem>
-                      <MenuItem icon={<Trash2 aria-hidden />} danger onSelect={() => setDialog({ kind: "delete", folder })}>
+                      <MenuItem icon={<Trash2 aria-hidden />} danger onSelect={() => remove.mutate(changeOf([], [folder]))}>
                         Delete folder
                       </MenuItem>
                     </Menu>
@@ -84,12 +92,15 @@ export default function FoldersPage() {
               ))}
               {withoutFolder > 0 && (
                 <tr className="hover:bg-sunken">
-                  <td colSpan={4}>
-                    <Link href="/folders/none" className="flex h-10 items-center gap-2.5 px-4 text-ink-2 max-wide:h-15">
+                  <td>
+                    <Link href="/folders/none" className="flex h-10 items-center gap-2.5 pl-4 text-ink-2 max-wide:h-15">
                       <Folder aria-hidden className="size-4.5 shrink-0 text-ink-3" />
-                      {`Not in a folder, ${count(withoutFolder, "file")}`}
+                      <span className="truncate">Not in a folder</span>
                     </Link>
                   </td>
+                  <td className="pr-3 text-right text-ink-2 tabular-nums">{withoutFolder.toLocaleString()}</td>
+                  <td className="hidden wide:table-cell" />
+                  <td />
                 </tr>
               )}
             </tbody>
@@ -99,9 +110,6 @@ export default function FoldersPage() {
 
       {dialog?.kind === "new" && <FolderNameDialog onClose={close} />}
       {dialog?.kind === "rename" && <FolderNameDialog folder={dialog.folder} onClose={close} />}
-      {dialog?.kind === "delete" && (
-        <DeleteFolderDialog folder={dialog.folder} fileCount={dialog.folder._count.files} onClose={close} />
-      )}
     </>
   );
 }
