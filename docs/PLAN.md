@@ -136,7 +136,6 @@ On 26 December 2026, in a private test folder that was deleted afterwards: six f
 **Can lose data or fail**
 - Large amounts of data have not been tried on a real account. Start with a small folder.
 - Existing vaults still hold damage from the old bugs until `fylo doctor --deep --fix` is run. Images that Telegram re-encoded can only be replaced from the originals.
-- The index backup is manual. It should be saved to storage automatically, and encrypted.
 - Files are limited to about 2 GB by the database column. Changing it needs a database migration.
 - Parts of uploads that were never finished stay in Telegram until the upload is dropped.
 - Files that an older version stored as one large message are still loaded into memory whole.
@@ -145,10 +144,10 @@ On 26 December 2026, in a private test folder that was deleted afterwards: six f
 - AI with a real Gemini key.
 - The Android action with a real Telegram bot.
 - Files over 100 MB on a real Telegram account.
+- Finding the backup of the index in a real Telegram account. It is only tested with a fake Telegram.
 
 **Missing in the web app**
 - Chat across files. Questions can only be asked about one file.
-- A trash. Deleting is final.
 
 **Project upkeep**
 - `npm audit` lists 7 known vulnerabilities in the backend and 3 in the Android action, all rated high. None has a safe update yet. They need deeply nested HTML, which the server never reads and the action never lets through: it writes its own two tags and escapes everything else. The others are in the Prisma command-line tool, which only sees the project's own files and database. The web app and the CLI have none.
@@ -171,10 +170,10 @@ Done:
 - The fixes in the table above.
 - `fylo doctor`, `download` and `restore`, all with checksum verification.
 - Index export and import, a first database migration, CI and dependency updates.
+- An automatic copy of the index in the account's Saved Messages, at most once an hour and only after changes. A new, empty server finds it and offers to restore it. It is encrypted if `BACKUP_PASSWORD` is set. That is not the default: whoever can read the copies can also read the files next to them, and a forgotten password would make every copy useless.
 
 Left:
 - Run it with 10 GB on a real Telegram account.
-- Save an encrypted copy of the index to storage automatically.
 - Allow files over 2 GB, and separate stored content from file entries in the database. Both change the database.
 
 **Done when:** a 10 GB folder can be synced, the database deleted, and everything restored byte for byte. This works today with 35 MB, a fake Telegram and a manual index export. Without deleting the database, it also works on real Telegram with 12 MB.
@@ -203,11 +202,11 @@ Done:
 - Uploads in parts that show real progress, can be paused, and go on after the page was closed.
 - Share links that can be limited, listed and turned off. Files can be renamed and moved.
 - Search by name, project, version, commit and tag first, and then by meaning.
+- A trash. Deleted files stay in Telegram for 30 days (`TRASH_DAYS`), so deleting asks nothing and can be undone. Files that `fylo sync` replaces or deletes go there too.
 - `fylo ls`, `search`, `share` and `rm`, and a `sync` that does not delete anything when something went wrong.
 
 Left:
 - Project pages with the history of builds.
-- A trash, so a deleted file can come back. It needs a decision on how long files stay in Telegram.
 - Removing the parts of large uploads that were never finished. They stay in Telegram until the upload is cancelled.
 - Downloads send nothing until a whole 10 MB part has arrived. They should pass on each piece as it comes.
 - Downloads from a real Telegram account ran at 0.25 to 1.1 MB/s, most often at the low end, even when the internet connection was much faster. Telegram probably limits them. Find out whether that can be avoided.
