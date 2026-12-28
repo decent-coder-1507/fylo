@@ -38,7 +38,7 @@ model File {
   uploadedBy String?
 
   folderId String?
-  folder   Folder? @relation(fields: [folderId], references: [id])
+  folder   Folder? @relation(fields: [folderId], references: [id], onDelete: Cascade)
 
   isChunked   Boolean @default(false)
   totalChunks Int     @default(0)
@@ -60,9 +60,15 @@ model File {
   shareLinks ShareLink[]
   preview    FilePreview?
   aiProcessing FileAiProcessing?
+  embedding FileEmbedding?
   uploadSession UploadSession?
 
   @@index([name])
+  @@index([createdAt])
+  @@index([folderId, createdAt])
+  @@index([folderId, checksum])
+  @@index([folderId, telegramMessageId])
+  @@index([projectName, createdAt])
 }
 
 model ShareLink {
@@ -78,7 +84,7 @@ model ShareLink {
 
   createdAt DateTime @default(now())
 
-  @@index([token])
+  @@index([fileId])
 }
 
 model FileChunk {
@@ -95,6 +101,7 @@ model FileChunk {
   createdAt DateTime @default(now())
 
   @@unique([fileId, chunkIndex])
+  @@index([telegramMessageId])
 }
 
 model FilePreview {
@@ -157,6 +164,18 @@ model FileAiProcessing {
   updatedAt DateTime @updatedAt
 
   @@index([status])
+}
+
+/// What a file is about, as numbers, for semantic search. Plain Postgres, so no extension is needed.
+model FileEmbedding {
+  fileId String @id
+  file   File   @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  // Vectors from different models or of different lengths can't be compared
+  model  String
+  vector Float[] @db.Real
+
+  createdAt DateTime @default(now())
 }
 
 enum AiProcessingStatus {

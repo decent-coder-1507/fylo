@@ -1,71 +1,42 @@
 import { Request, Response } from "express";
-import { createShareLinkService, resolveShareLinkService, getShareLinkInfoService } from "./share.service";
+import { env } from "../../config/env";
+import { createShareLink, deleteShareLink, describeSharedFile, downloadSharedFile, listShareLinks } from "./share.service";
+
+const serverUrl = (req: Request) => `${req.protocol}://${req.get("host")}`;
+const downloadUrl = (req: Request, token: string) => `${serverUrl(req)}/api/share/${token}/download`;
+const shareUrl = (req: Request, token: string) =>
+    `${env.clientUrl || (env.serveWeb ? serverUrl(req) : "http://localhost:3000")}/share/${token}`;
+
+const withUrls = <T extends { token: string }>(req: Request, link: T) =>
+    ({ ...link, shareUrl: shareUrl(req, link.token), downloadUrl: downloadUrl(req, link.token) });
 
 export const createShareLinkController = async (req: Request, res: Response) => {
-    try {
-        const { fileId, expiresInHours, maxUses } = req.body;
+    res.json(withUrls(req, await createShareLink(req.body ?? {})));
+};
 
-        if (!fileId) {
-            return res.status(400).json({ error: "fileId is required" });
-        }
+export const listShareLinksController = async (req: Request, res: Response) => {
+    const { fileId } = req.query;
+    const links = await listShareLinks(typeof fileId === "string" ? fileId : undefined);
+    res.json(links.map((link) => withUrls(req, link)));
+};
 
-        const shareLink = await createShareLinkService({
-            fileId,
-            expiresInHours: expiresInHours ? Number(expiresInHours) : undefined,
-            maxUses: maxUses ? Number(maxUses) : undefined
-        });
-
-        const clientUrl = process.env.CLIENT_URL || "http://localhost:3000";
-        const shareUrl = `${clientUrl}/share/${shareLink.token}`;
-        const downloadUrl = `${req.protocol}://${req.get("host")}/api/share/${shareLink.token}/download`;
-
-        res.json({
-            ...shareLink,
-            shareUrl,
-            downloadUrl
-        });
-    } catch (error: any) {
-        console.error("❌ Create Share Link Error:", error);
-        res.status(500).json({ error: error.message || "Failed to create share link" });
-    }
+export const deleteShareLinkController = async (req: Request, res: Response) => {
+    await deleteShareLink(req.params.id as string);
+    res.json({ success: true });
 };
 
 export const getShareLinkInfoController = async (req: Request, res: Response) => {
-    try {
-        const token = req.params.token as string;
-
-        if (!token) {
-            return res.status(400).json({ error: "Token is required" });
-        }
-
-        const info = await getShareLinkInfoService(token);
-        const downloadUrl = `${req.protocol}://${req.get("host")}/api/share/${token}/download`;
-
-        res.json({
-            ...info,
-            downloadUrl
-        });
-    } catch (error: any) {
-        console.error("❌ Get Share Link Info Error:", error);
-        res.status(404).json({ error: error.message || "Failed to get share link info" });
-    }
+    const token = req.params.token as string;
+    res.json({ ...(await describeSharedFile(token)), downloadUrl: downloadUrl(req, token) });
 };
 
 export const downloadShareLinkController = async (req: Request, res: Response) => {
-    try {
-        const token = req.params.token as string;
-
-        if (!token) {
-            return res.status(400).json({ error: "Token is required" });
-        }
-
-        const fileData = await resolveShareLinkService(token);
-
-        res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(fileData.name)}"`);
-        res.setHeader("Content-Type", fileData.mimeType);
-        res.send(fileData.buffer);
-    } catch (error: any) {
-        console.error("❌ Download Share Link Error:", error);
-        res.status(404).json({ error: error.message || "Failed to resolve share link" });
+    const token = req.params.token as string;
+    if (req.method === "HEAD") {
+        // Chat apps look at links before anyone opens them. That is not a download.
+        await describeSharedFile(token);
+        res.end();
+        return;
     }
+    await downloadSharedFile(token, req, res);
 };

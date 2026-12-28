@@ -10,21 +10,30 @@ export class AiError extends Error {
     }
 }
 
-export class AiRateLimitError extends AiError {
+/** Every request would fail like this for now, so nothing is wrong with the file or question it was about. */
+export class AiUnavailableError extends AiError {}
+
+export class AiRateLimitError extends AiUnavailableError {
     constructor(message: string, originalError?: any) {
         super(message, "AI_RATE_LIMIT_ERROR", originalError);
+    }
+}
+
+export class AiAuthError extends AiUnavailableError {
+    constructor(message: string, originalError?: any) {
+        super(message, "AI_AUTH_ERROR", originalError);
+    }
+}
+
+export class AiModelError extends AiUnavailableError {
+    constructor(message: string, originalError?: any) {
+        super(message, "AI_MODEL_ERROR", originalError);
     }
 }
 
 export class AiTimeoutError extends AiError {
     constructor(message: string, originalError?: any) {
         super(message, "AI_TIMEOUT_ERROR", originalError);
-    }
-}
-
-export class AiAuthError extends AiError {
-    constructor(message: string, originalError?: any) {
-        super(message, "AI_AUTH_ERROR", originalError);
     }
 }
 
@@ -40,37 +49,39 @@ export class AiProviderError extends AiError {
     }
 }
 
+/** The model answered, but not with something usable. */
+export class AiResponseError extends AiError {
+    constructor(message: string, originalError?: any) {
+        super(message, "AI_RESPONSE_ERROR", originalError);
+    }
+}
+
+/** Google puts its whole JSON answer in the error message. */
+function describe(err: any): string {
+    try {
+        return JSON.parse(err.message).error.message;
+    } catch {
+        return err?.message || "Unknown AI error occurred";
+    }
+}
+
 /**
- * Maps raw SDK/HTTP errors to custom, domain-specific AI error instances.
+ * Maps raw SDK/HTTP errors to custom, domain-specific AI error instances. Goes by the HTTP status, never by words
+ * in the message, because a message can quote the content of a file.
  */
-export function mapToAiError(err: any): Error {
-    if (err instanceof AiError) {
-        return err;
+export function mapToAiError(err: any): AiError {
+    if (err instanceof AiError) return err;
+
+    const message = describe(err);
+    const status = typeof err?.status === "number" ? err.status : 0;
+
+    if (status === 429) return new AiRateLimitError("AI request was rate limited or quota was exceeded.", err);
+    // Google answers 400 to a wrong key, and to a free key in a country without a free tier
+    if (status === 401 || status === 403 || (status === 400 && /"(API_KEY_INVALID|FAILED_PRECONDITION)"/.test(err.message))) {
+        return new AiAuthError(`Gemini does not accept GEMINI_API_KEY: ${message}`, err);
     }
-
-    const message = err?.message || "Unknown AI error occurred";
-    const status = err?.status || err?.statusCode || err?.code || 0;
-
-    // Check for rate limiting
-    if (status === 429 || message.toLowerCase().includes("rate limit") || message.toLowerCase().includes("quota exceeded")) {
-        return new AiRateLimitError("AI request was rate limited or quota was exceeded.", err);
-    }
-
-    // Check for auth issues
-    if (status === 401 || status === 403 || message.toLowerCase().includes("api key") || message.toLowerCase().includes("auth") || message.toLowerCase().includes("unauthorized")) {
-        return new AiAuthError("AI request failed authentication. Please verify GEMINI_API_KEY.", err);
-    }
-
-    // Check for bad requests / invalid models
-    if (status === 400 || message.toLowerCase().includes("invalid argument") || message.toLowerCase().includes("bad request")) {
-        return new AiInvalidRequestError(`AI request was invalid: ${message}`, err);
-    }
-
-    // Check for timeouts
-    if (err?.name === "AbortError" || message.toLowerCase().includes("timeout") || message.toLowerCase().includes("deadline exceeded")) {
-        return new AiTimeoutError("AI request timed out.", err);
-    }
-
-    // Fallback to general provider error
+    if (status === 404) return new AiModelError(`The AI model is not available: ${message}`, err);
+    if (status >= 400 && status < 500) return new AiInvalidRequestError(`AI request was invalid: ${message}`, err);
+    if (err?.name === "TimeoutError" || err?.name === "AbortError") return new AiTimeoutError("AI request timed out.", err);
     return new AiProviderError(`AI Provider Error: ${message}`, err);
 }

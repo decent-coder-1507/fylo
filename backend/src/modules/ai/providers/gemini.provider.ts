@@ -1,14 +1,13 @@
 import { GoogleGenAI } from "@google/genai";
-import { modelRegistry, getGeminiClient, ModelType } from "../ai.config";
+import { EMBEDDING_DIMENSIONS, modelRegistry, getGeminiClient, ModelType } from "../ai.config";
 import {
     AiProvider,
-    GenerateTextOptions,
     StructuredOutputOptions,
     EmbeddingOptions,
-    AiResponse,
     StructuredResponse,
     EmbeddingResponse,
 } from "../ai.types";
+import { AiResponseError } from "../ai.errors";
 
 export class GeminiProvider implements AiProvider {
     public readonly name = "google-gemini";
@@ -17,36 +16,10 @@ export class GeminiProvider implements AiProvider {
         return getGeminiClient();
     }
 
-    public async generateText(
-        modelType: ModelType,
-        options: GenerateTextOptions
-    ): Promise<AiResponse> {
-        const client = this.getClient();
-        const model = modelRegistry.getModel(modelType);
-
-        const response = await client.models.generateContent({
-            model,
-            contents: options.prompt,
-            config: {
-                systemInstruction: options.systemInstruction,
-                temperature: options.temperature,
-                maxOutputTokens: options.maxOutputTokens,
-            },
-        });
-
-        return {
-            text: response.text || "",
-            usage: response.usageMetadata ? {
-                promptTokens: response.usageMetadata.promptTokenCount || 0,
-                candidatesTokens: response.usageMetadata.candidatesTokenCount || 0,
-                totalTokens: response.usageMetadata.totalTokenCount || 0,
-            } : undefined,
-        };
-    }
-
     public async generateStructured<T>(
         modelType: ModelType,
-        options: StructuredOutputOptions
+        options: StructuredOutputOptions,
+        signal: AbortSignal
     ): Promise<StructuredResponse<T>> {
         const client = this.getClient();
         const model = modelRegistry.getModel(modelType);
@@ -56,18 +29,20 @@ export class GeminiProvider implements AiProvider {
             contents: options.prompt,
             config: {
                 systemInstruction: options.systemInstruction,
-                temperature: options.temperature,
                 responseMimeType: "application/json",
                 responseSchema: options.responseSchema,
+                abortSignal: signal,
             },
         });
 
-        const text = response.text || "{}";
+        // Set when Gemini refused to answer, or stopped halfway
+        const reason = response.promptFeedback?.blockReason ?? response.candidates?.[0]?.finishReason ?? "no reason given";
+        if (!response.text) throw new AiResponseError(`Gemini gave no answer (${reason})`);
         let data: T;
         try {
-            data = JSON.parse(text) as T;
-        } catch (parseError: any) {
-            throw new Error(`Failed to parse structured output: ${text}. Parse error: ${parseError.message}`);
+            data = JSON.parse(response.text) as T;
+        } catch {
+            throw new AiResponseError(`Gemini's answer was incomplete (${reason})`);
         }
 
         return {
@@ -80,13 +55,14 @@ export class GeminiProvider implements AiProvider {
         };
     }
 
-    public async embed(options: EmbeddingOptions): Promise<EmbeddingResponse> {
+    public async embed(options: EmbeddingOptions, signal: AbortSignal): Promise<EmbeddingResponse> {
         const client = this.getClient();
         const model = modelRegistry.getModel("embedding");
 
         const response = await client.models.embedContent({
             model,
             contents: options.text,
+            config: { outputDimensionality: EMBEDDING_DIMENSIONS, abortSignal: signal },
         });
 
         if (!response.embeddings) {

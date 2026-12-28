@@ -1,14 +1,19 @@
+import { CustomFile } from "telegram/client/uploads";
 import { client } from "./client";
-import fs from "fs";
+import { withStallLimit, withTelegramRetries } from "./requests";
+import { StoredFile, telegramPeer } from "./stored-file";
 
-export const uploadFileToTeleStore = async (target: any, filePath: string) => {
-    const result = await client.sendFile(target, {  //me => root folder
-        file: filePath,
-        caption: "Uploaded via TeleStore",
-    });
-
-    return {
-        messageId: result.id,
-        // fileName: filePath.split("/").pop(),
-    };
-};
+/** Sends bytes as a document in a folder's channel and returns the message ID. */
+export async function sendDocument(folder: StoredFile["folder"], name: string, data: Buffer): Promise<number> {
+    const message = await withTelegramRetries(() => withStallLimit((progressCallback) =>
+        client.sendFile(telegramPeer(folder), {
+            file: new CustomFile(name, data.length, "", data),
+            caption: "Uploaded via Fylo",
+            // Without this, images are sent as photos and Telegram re-encodes them, so the original is lost
+            forceDocument: true,
+            workers: 4,
+            progressCallback,
+        }),
+    ));
+    return message.id;
+}

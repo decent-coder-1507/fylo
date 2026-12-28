@@ -1,13 +1,13 @@
-import { createPreview, getPreviewByFileId, findPendingPreviews } from "./previews.repository";
-import { globalPreviewQueueClient } from "./preview.queue";
-import { globalPreviewManager } from "./preview.manager";
-import { PreviewStatus } from "@prisma/client";
+import { createPreview, getPreviewByFileId } from "./previews.repository";
+import { decodeText } from "./decode-text";
+import { previewLane } from "../jobs/job-lane";
+import { PreviewStatus, Prisma } from "@prisma/client";
 import prisma from "../../lib/db/prisma";
+import { HttpError } from "../../lib/http-error";
 import fs from "fs";
 import path from "path";
-import { client } from "../../lib/telegram/client";
-import { Api } from "telegram";
-import bigInt from "big-integer";
+import { readStoredFile, withStorage } from "../../lib/telegram/stored-file";
+import { globalStorageProvider } from "../storage/storage.factory";
 
 /**
  * Creates and registers a new preview job in the database.
@@ -34,70 +34,28 @@ export const createPreviewJob = async (fileId: string) => {
         });
     }
 
-    // 1. Create the database record representing the preview job
+    // The record is the job. The worker takes it from the database.
     const preview = await createPreview({
         fileId,
         status: PreviewStatus.PENDING,
     });
 
-    // 2. Schedule the job by publishing it to RabbitMQ queue
-    const queued = await globalPreviewQueueClient.publishJob(fileId);
-    if (!queued) {
-        console.warn(`[PreviewService] Job creation succeeded but failed to queue to RabbitMQ for file: ${fileId}`);
-    }
+    previewLane.jobAdded();
 
     return preview;
 };
 
-/**
- * Manually executes a preview job by invoking the orchestrator.
- * 
- * @param fileId - Database ID of the File
- */
-export const executePreviewJob = async (fileId: string) => {
-    console.log(`[PreviewService] Manually triggering execution for file ID: ${fileId}`);
-    return globalPreviewManager.processFilePreview(fileId);
-};
-
-/**
- * Queries and reschedules all pending or previously failed jobs under maximum retry threshold.
- * Helpful for recovering queue messages on worker startup or system boot.
- */
-export const rescheduleAllPendingJobs = async () => {
-    const pendingJobs = await findPendingPreviews(100);
-    console.log(`[PreviewService] Rescheduling ${pendingJobs.length} pending/failed jobs.`);
-    
-    let count = 0;
-    for (const job of pendingJobs) {
-        if (job.attempts < job.maxAttempts) {
-            const queued = await globalPreviewQueueClient.publishJob(job.fileId);
-            if (queued) count++;
-        }
-    }
-    console.log(`[PreviewService] Successfully rescheduled ${count} jobs.`);
-    return count;
-};
-
-/**
- * Retrieves the status and run metrics of a preview job.
- * 
- * @param fileId - Database ID of the File
- */
-export const getPreviewJobStatus = async (fileId: string) => {
-    const preview = await getPreviewByFileId(fileId);
-    if (!preview) return null;
-
-    return {
-        id: preview.id,
-        fileId: preview.fileId,
-        status: preview.status,
-        attempts: preview.attempts,
-        maxAttempts: preview.maxAttempts,
-        error: preview.error,
-        lastAttemptAt: preview.lastAttemptAt,
-        startedAt: preview.startedAt,
-        completedAt: preview.completedAt,
-    };
+/** Makes a preview that failed or was skipped again, with all its attempts. */
+export const retryPreview = async (fileId: string) => {
+    await prisma.filePreview.updateMany({
+        where: { fileId, status: { in: [PreviewStatus.FAILED, PreviewStatus.SKIPPED] } },
+        data: {
+            status: PreviewStatus.PENDING, attempts: 0, lastAttemptAt: null, startedAt: null, error: null, metadata: Prisma.DbNull,
+        },
+    });
+    const preview = await getOrCreateFilePreview(fileId);
+    previewLane.wake();
+    return preview;
 };
 
 /**
@@ -112,7 +70,7 @@ export const getOrCreateFilePreview = async (fileId: string) => {
         where: { id: fileId }
     });
     if (!fileRecord) {
-        throw new Error("File not found");
+        throw new HttpError(404, "File not found");
     }
 
     // 2. Fetch the preview record
@@ -147,6 +105,28 @@ export const getOrCreateFilePreview = async (fileId: string) => {
 };
 
 /**
+ * Removes a file's thumbnail and preview image, except those another file still uses. Call it before the file's
+ * record is deleted. The preview goes back to waiting, so it is made again if the file stays after all.
+ */
+export const deletePreviewAssets = async (fileId: string) => {
+    const preview = await getPreviewByFileId(fileId);
+    const urls = [preview?.thumbnailUrl, preview?.previewUrl].filter((url) => typeof url === "string");
+    if (urls.length === 0) return;
+
+    // First, so that when copies are deleted one after another, the last one finds the images unused
+    await prisma.filePreview.updateMany({
+        where: { fileId },
+        data: { status: PreviewStatus.PENDING, attempts: 0, lastAttemptAt: null, thumbnailUrl: null, previewUrl: null },
+    });
+    for (const url of urls) {
+        const users = await prisma.filePreview.count({ where: { OR: [{ thumbnailUrl: url }, { previewUrl: url }] } });
+        if (users > 0) continue;
+        // Previews are extras, so storage trouble must not keep a file from being deleted
+        await globalStorageProvider.delete(url).catch((error) => console.error(`⚠️ Could not delete the preview image ${url}:`, error));
+    }
+};
+
+/**
  * Resolves the preview or thumbnail file details.
  * 
  * @param fileId - The unique file ID
@@ -156,18 +136,18 @@ export const getOrCreateFilePreview = async (fileId: string) => {
 export const getLocalPreviewAsset = async (fileId: string, type: "thumbnail" | "preview") => {
     const preview = await getPreviewByFileId(fileId);
     if (!preview) {
-        throw new Error("Preview not found");
+        throw new HttpError(404, "Preview not found");
     }
 
     if (preview.status !== PreviewStatus.COMPLETED) {
-        throw new Error(`Preview is not ready yet (Current status: ${preview.status})`);
+        throw new HttpError(404, `The preview is not ready (status: ${preview.status})`);
     }
 
     const relativePath = type === "thumbnail" ? preview.thumbnailUrl : preview.previewUrl;
     const mimeType = type === "thumbnail" ? preview.thumbnailMimeType : preview.previewMimeType;
 
     if (!relativePath) {
-        throw new Error(`No ${type} URL available for this preview`);
+        throw new HttpError(404, `This file has no ${type} image`);
     }
 
     // If it's a remote URL (e.g. Cloudinary or Cloudflare R2), flag it so controller can redirect
@@ -178,7 +158,7 @@ export const getLocalPreviewAsset = async (fileId: string, type: "thumbnail" | "
     // Resolve physical path on disk for local assets
     const physicalPath = path.join(process.cwd(), relativePath);
     if (!fs.existsSync(physicalPath)) {
-        throw new Error(`${type} file not found on disk`);
+        throw new HttpError(404, `The ${type} image is no longer on disk`);
     }
 
     return {
@@ -193,6 +173,8 @@ export const getLocalPreviewAsset = async (fileId: string, type: "thumbnail" | "
  */
 export const getTextFileTypeInfo = (mimeType: string | null, fileName: string) => {
     const ext = path.extname(fileName).toLowerCase();
+    // The name of a synced file includes its path
+    const baseName = path.basename(fileName).toLowerCase();
     const mime = (mimeType || "").toLowerCase();
 
     // 1. Markdown
@@ -240,13 +222,13 @@ export const getTextFileTypeInfo = (mimeType: string | null, fileName: string) =
         "dockerfile": "dockerfile"
     };
 
-    if (codeExtensions[ext] || codeExtensions[fileName.toLowerCase()]) {
-        return { isText: true, type: "code", language: codeExtensions[ext] || codeExtensions[fileName.toLowerCase()] };
+    if (codeExtensions[ext] || codeExtensions[baseName]) {
+        return { isText: true, type: "code", language: codeExtensions[ext] || codeExtensions[baseName] };
     }
 
     // 4. Plain Text
     const textMimeTypes = ["text/plain", "text/csv", "text/tab-separated-values"];
-    if (ext === ".txt" || ext === ".csv" || textMimeTypes.includes(mime) || mime.startsWith("text/")) {
+    if ([".txt", ".log", ".csv", ".tsv"].includes(ext) || textMimeTypes.includes(mime) || mime.startsWith("text/")) {
         return { isText: true, type: "text", language: "plaintext" };
     }
 
@@ -257,57 +239,35 @@ export const getTextFileTypeInfo = (mimeType: string | null, fileName: string) =
  * Resolves preview content for text-based files by downloading from Telegram and formatting.
  * 
  * @param fileId - The unique file ID
- * @returns Structured text preview payload
+ * @returns Structured text preview payload, or null for a file that is not a text format
  */
 export const getTextPreviewContent = async (fileId: string) => {
     // 1. Verify file exists
     const fileRecord = await prisma.file.findUnique({
         where: { id: fileId },
-        include: { folder: true }
+        include: withStorage
     });
     if (!fileRecord) {
-        throw new Error("File not found");
+        throw new HttpError(404, "File not found");
     }
 
     // 2. Identify the file type
     const fileTypeInfo = getTextFileTypeInfo(fileRecord.mimeType, fileRecord.name);
-    if (!fileTypeInfo.isText) {
-        throw new Error("File is not a supported text/code format");
-    }
+    if (!fileTypeInfo.isText) return null;
 
-    // 3. Download the media from Telegram
-    let target: any = "me";
-    if (fileRecord.folder) {
-        const folder = fileRecord.folder;
-        if (folder.accessHash) {
-            target = new Api.InputPeerChannel({
-                channelId: bigInt(folder.telegramId.toString()),
-                accessHash: bigInt(folder.accessHash),
-            });
-        } else {
-            target = bigInt(folder.telegramId.toString());
-        }
-    }
-
-    const messages = await client.getMessages(target, {
-        ids: [fileRecord.telegramMessageId],
-    });
-
-    const message = messages[0];
-    if (!message || !message.media) {
-        throw new Error("File media not found in Telegram");
-    }
-
-    const buffer = await client.downloadMedia(message);
-    if (!buffer) {
-        throw new Error("Failed to download file content from Telegram");
-    }
-
-    // 4. Decode to UTF-8
-    let contentStr = buffer.toString("utf8");
-
-    // 5. Handle truncation (cap at 100KB for previews)
+    // 3. Download and decode only as much as the preview shows
     const MAX_PREVIEW_CHARS = 100 * 1024;
+    const parts: Buffer[] = [];
+    let bytesRead = 0;
+    for await (const part of readStoredFile(fileRecord)) {
+        parts.push(part);
+        bytesRead += part.length;
+        if (bytesRead > MAX_PREVIEW_CHARS * 4) break;
+    }
+    let contentStr = decodeText(Buffer.concat(parts));
+    if (contentStr === null) throw new HttpError(415, "The content of this file is not text, so it can only be downloaded");
+
+    // 4. Handle truncation (cap at 100KB for previews)
     let isTruncated = false;
     if (contentStr.length > MAX_PREVIEW_CHARS) {
         contentStr = contentStr.slice(0, MAX_PREVIEW_CHARS);

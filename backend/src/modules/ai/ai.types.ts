@@ -1,32 +1,17 @@
 import { ModelType } from "./ai.config";
 
-export interface GenerateTextOptions {
-    prompt: string;
-    systemInstruction?: string;
-    temperature?: number;
-    maxOutputTokens?: number;
-    timeoutMs?: number;
-}
-
 export interface StructuredOutputOptions {
     prompt: string;
     responseSchema: Record<string, any>; // Standard JSON Schema representation
     systemInstruction?: string;
-    temperature?: number;
     timeoutMs?: number;
 }
 
 export interface EmbeddingOptions {
     text: string;
-}
-
-export interface AiResponse {
-    text: string;
-    usage?: {
-        promptTokens: number;
-        candidatesTokens: number;
-        totalTokens: number;
-    };
+    timeoutMs?: number;
+    /** How often to try, for when someone is waiting for the answer. */
+    attempts?: number;
 }
 
 export interface StructuredResponse<T> {
@@ -42,9 +27,9 @@ export interface EmbeddingResponse {
     values: number[];
 }
 
+/** The signal ends a request that took too long. */
 export interface AiProvider {
     readonly name: string;
-    generateText(modelType: ModelType, options: GenerateTextOptions): Promise<AiResponse>;
-    generateStructured<T>(modelType: ModelType, options: StructuredOutputOptions): Promise<StructuredResponse<T>>;
-    embed(options: EmbeddingOptions): Promise<EmbeddingResponse>;
+    generateStructured<T>(modelType: ModelType, options: StructuredOutputOptions, signal: AbortSignal): Promise<StructuredResponse<T>>;
+    embed(options: EmbeddingOptions, signal: AbortSignal): Promise<EmbeddingResponse>;
 }

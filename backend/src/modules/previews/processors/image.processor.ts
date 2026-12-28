@@ -4,6 +4,21 @@ import sharp from "sharp";
 import { PreviewProcessor } from "../previews.processor";
 import { PreviewContext, PreviewResult } from "../previews.types";
 
+const MAX_BMP_PIXELS = 50_000_000;
+
+/** sharp can't read BMP, so these go through the canvas library first. */
+async function readBmp(localPath: string): Promise<Buffer | undefined> {
+    const bytes = await fs.promises.readFile(localPath);
+    if (bytes.toString("latin1", 0, 2) !== "BM") return undefined;
+    if (Math.abs(bytes.readInt32LE(18) * bytes.readInt32LE(22)) > MAX_BMP_PIXELS) throw new Error("This BMP image is too large to preview");
+
+    const { createCanvas, loadImage } = await import("@napi-rs/canvas");
+    const image = await loadImage(bytes);
+    const canvas = createCanvas(image.width, image.height);
+    canvas.getContext("2d").drawImage(image, 0, 0);
+    return canvas.encode("png");
+}
+
 /**
  * Preview processor specialized in handling image files.
  * Generates thumbnails, extracts dimensions, and transcodes non-web-friendly formats to JPEG.
@@ -18,7 +33,7 @@ export class ImagePreviewProcessor implements PreviewProcessor {
     public canProcess(mimeType: string, fileName: string): boolean {
         const imageExtensions = [
             ".jpg", ".jpeg", ".png", ".webp", ".gif", 
-            ".bmp", ".tiff", ".heic", ".heif", ".avif"
+            ".bmp", ".tif", ".tiff", ".heic", ".heif", ".avif", ".svg"
         ];
         const ext = path.extname(fileName).toLowerCase();
 
@@ -42,13 +57,15 @@ export class ImagePreviewProcessor implements PreviewProcessor {
 
         try {
             // Load file into sharp
-            const image = sharp(localPath);
+            const isBmp = /bmp/i.test(context.mimeType) || /\.bmp$/i.test(context.fileName);
+            const bmp = isBmp ? await readBmp(localPath) : undefined;
+            const image = sharp(bmp ?? localPath);
 
             // Extract metadata (dimensions, format, alpha channel, color space)
             const metadata = await image.metadata();
             const width = metadata.width;
             const height = metadata.height;
-            const format = metadata.format;
+            const format = bmp ? "bmp" : metadata.format;
 
             if (!width || !height) {
                 throw new Error("Unable to extract dimensions (width/height) from image file.");

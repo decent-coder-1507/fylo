@@ -1,70 +1,45 @@
 import { Request, Response } from "express";
-import { createFolderService, listFoldersService, getFolderByIdService, deleteFolderService } from "./folders.service"
+import { HttpError } from "../../lib/http-error";
+import { describeFolder, listFolderEntries } from "./folder-entries";
+import { findFolders, findFolderWithFiles } from "./folders.repository";
+import { createFolderService, deleteFolderService, findOrCreateFolderService, renameFolderService } from "./folders.service";
 
 export const createFolderController = async (req: Request, res: Response) => {
+    const { name, reuse } = req.body ?? {};
+    if (reuse !== true) return res.status(201).json(await createFolderService(name));
+    const { folder, created } = await findOrCreateFolderService(name);
+    res.status(created ? 201 : 200).json(folder);
+};
 
-    try {
-        const { name } = req.body;
-
-        if (!name) {
-            return res.status(400).json({ error: "Name is required to create Folder" })
-        }
-
-        const folder = await createFolderService(name);
-        return res.status(201).json(folder);
-    } catch (err) {
-        console.error(`Error while creating folder ${err}`);
-
-        return res.status(500).json({
-            error: "Failed to create folder",
-        })
-    }
-}
-
-export const listFoldersController = async (req: Request, res: Response) => {
-    try {
-        const folders = await listFoldersService();
-
-        res.json(folders);
-    } catch (err) {
-        console.error(`Error while loading folder ${err}`);
-
-        return res.status(500).json({
-            error: "Failed to load folder",
-        })
-    }
-}
+export const listFoldersController = async (_req: Request, res: Response) => {
+    res.json(await findFolders());
+};
 
 export const getFolderByIdController = async (req: Request, res: Response) => {
-    try {
-        const folder = await getFolderByIdService(req.params.id as string);
+    if (req.query.files === "false") return res.json(await describeFolder(req.params.id as string));
+    const folder = await findFolderWithFiles(req.params.id as string);
+    if (!folder) throw new HttpError(404, "Folder not found");
+    res.json(folder);
+};
 
-        if (!folder) {
-            console.error(`Failed to retrieve folder with ID: ${req.params.id}`)
-            return res.status(404).json({
-                error: "Folder not found",
-            });
-        }
+export const listFolderEntriesController = async (req: Request, res: Response) => {
+    const { path, q, sort, dir, cursor, limit } = req.query;
+    const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+    res.json(await listFolderEntries(req.params.id as string, {
+        path: text(path),
+        search: text(q)?.trim(),
+        sort: text(sort),
+        descending: dir === "desc",
+        cursor: text(cursor),
+        limit: Number(limit) >= 1 ? Math.floor(Number(limit)) : undefined,
+    }));
+};
 
-        res.json(folder);
-    } catch (err) {
-        res.status(500).json({
-            error: "Failed to retrieve folder"
-        })
-
-    }
-}
+export const renameFolderController = async (req: Request, res: Response) => {
+    res.json(await renameFolderService(req.params.id as string, req.body?.name));
+};
 
 export const deleteFolderController = async (req: Request, res: Response) => {
-    try {
-        await deleteFolderService(req.params.id as string);
-
-        res.json({
-            success: true
-        })
-    } catch (err) {
-        res.status(500).json({
-            error: "Failed to delete folder"
-        })
-    }
-}
+    await deleteFolderService(req.params.id as string);
+    res.json({ success: true });
+};

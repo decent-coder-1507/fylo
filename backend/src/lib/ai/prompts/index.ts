@@ -7,18 +7,7 @@ export * from "./summarizer.prompt";
 export * from "./tags.prompt";
 export * from "./category.prompt";
 export * from "./project.prompt";
-export * from "./search.prompt";
 export * from "./chat.prompt";
-
-export const PROMPT_VERSIONS = {
-    summarizer: "1.0.0",
-    tags: "1.0.0",
-    category: "1.0.0",
-    project: "1.0.0",
-    search: "1.0.0",
-    chat: "1.0.0",
-    knowledgeProcessingPipeline: "1.1.0"
-};
 
 export const KNOWLEDGE_PROCESSING_SYSTEM_INSTRUCTION =
     "You are an AI assistant designed to analyze files and extract knowledge. " +

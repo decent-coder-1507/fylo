@@ -14,5 +14,6 @@ export interface ContentExtractionResult {
 export interface ContentExtractor {
     readonly name: string;
     canExtract(mimeType: string | null, fileName: string): boolean;
-    extract(context: ContentExtractionContext): Promise<ContentExtractionResult>;
+    /** Returns null when the content is not what the file's name or type says. */
+    extract(context: ContentExtractionContext): Promise<ContentExtractionResult | null>;
 }

@@ -1,36 +1,46 @@
 "use client";
 
-import React, { useState } from "react";
+import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { isAxiosError } from "axios";
 import { Toaster } from "sonner";
-import { ThemeProvider, useTheme } from "@/app/theme-provider";
-
-function ToasterWithTheme() {
-  const { theme } = useTheme();
-  return <Toaster position="bottom-right" richColors closeButton theme={theme} />;
-}
+import { useTheme } from "@/lib/theme";
 
 export default function Providers({ children }: { children: React.ReactNode }) {
-  // Create a new QueryClient instance per request to avoid data leakage in Server Components
+  const { isDark } = useTheme();
+  // One per browser, never shared between visitors on the server
   const [queryClient] = useState(
     () =>
       new QueryClient({
         defaultOptions: {
+          // The server is often on this computer or network, which works without the internet
+          mutations: { networkMode: "always" },
           queries: {
-            staleTime: 1000 * 60,
-            retry: 1,
-            refetchOnWindowFocus: false,
+            networkMode: "always",
+            refetchOnReconnect: true, // Otherwise "always" turns it off
+            staleTime: 30_000,
+            // Asking again only helps when the server or the connection had a problem
+            retry: (failures, error) => failures < 1 && !(isAxiosError(error) && (error.response?.status ?? 500) < 500),
           },
         },
-      })
+      }),
   );
 
   return (
-    <ThemeProvider>
-      <QueryClientProvider client={queryClient}>
-        {children}
-        <ToasterWithTheme />
-      </QueryClientProvider>
-    </ThemeProvider>
+    <QueryClientProvider client={queryClient}>
+      {children}
+      <Toaster
+        position="bottom-left"
+        theme={isDark ? "dark" : "light"}
+        gap={8}
+        toastOptions={{
+          classNames: {
+            toast: "!bg-surface !text-ink !border-line !rounded-panel !shadow-float !text-body !font-sans",
+            description: "!text-ink-2",
+            actionButton: "!bg-accent !text-on-accent !rounded-control",
+          },
+        }}
+      />
+    </QueryClientProvider>
   );
 }

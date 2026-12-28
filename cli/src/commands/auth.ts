@@ -1,57 +1,41 @@
 import { Command } from "commander";
-import { setConfig, getConfig } from "../config/config.js";
 import { api } from "../api/api-client.js";
+import { getConfig, setConfig } from "../config/config.js";
 import { logger } from "../utils/logger.js";
+import { askSecret } from "../utils/prompt.js";
 
-/**
- * Registers authentication-related commands.
- */
+const describe = (authenticated: boolean) => (authenticated ? "connected" : "not connected yet. Sign in to Telegram in the web app");
+
 export function registerAuthCommands(program: Command): void {
     program
-        .command("login <token>")
-        .description("Save authentication token and verify backend connection")
-        .action(async (token: string) => {
-            try {
-                // Save the token first
-                setConfig({ token });
-                logger.info("Connecting to backend to verify connection status...");
-                const status = await api.checkStatus();
-                logger.output(status, (res) => {
-                    console.log("✔ Connection verified successfully!");
-                    console.log("Telegram auth status:", res.authenticated ? "Connected" : "Disconnected");
-                });
-            } catch (err: any) {
-                logger.warn(`Warning: Saved token, but backend status verification failed. (Reason: ${err.message})`);
-            }
-        });
-
-    program
-        .command("logout")
-        .description("Remove authentication token from configuration")
-        .action(() => {
-            setConfig({ token: null });
-            logger.output({ cleared: true }, () => {
-                console.log("✔ Authentication token successfully cleared.");
+        .command("login [token]")
+        .description("Check an access token and save it. Without a token this asks for it, or reads it from the input")
+        .action(async (given: string | undefined) => {
+            const token = given?.trim() || await askSecret("Access token (it will not be shown): ");
+            if (!token) throw new Error("No access token was given");
+            const status = await api.checkStatus(token);
+            setConfig({ token });
+            logger.output(status, ({ authenticated }) => {
+                console.log(`✔ The access token works and was saved. Telegram is ${describe(authenticated)}.`);
             });
         });
 
     program
+        .command("logout")
+        .description("Forget the saved access token")
+        .action(() => {
+            setConfig({ token: null });
+            logger.output({ cleared: true }, () => console.log("✔ The access token was removed from this computer."));
+        });
+
+    program
         .command("whoami")
-        .description("Show current configuration connection and auth status details")
+        .description("Show which server this uses, and whether it is connected to Telegram")
         .action(async () => {
-            try {
-                const config = getConfig();
-                logger.info(`Config Base API: ${config.apiUrl}`);
-                logger.info(`Token Present:   ${config.token ? "Yes" : "No"}`);
-                
-                logger.info("Contacting backend API...");
-                const status = await api.checkStatus();
-                logger.output(status, (res) => {
-                    console.log("\nBackend Connection Response:");
-                    console.log(JSON.stringify(res, null, 2));
-                });
-            } catch (err: any) {
-                logger.fatal("Connection failed", err);
-            }
+            const { apiUrl } = getConfig();
+            logger.output({ apiUrl, ...await api.checkStatus() }, ({ authenticated }) => {
+                console.log(`Server:   ${apiUrl}`);
+                console.log(`Telegram: ${describe(authenticated)}`);
+            });
         });
 }

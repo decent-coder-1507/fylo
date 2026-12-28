@@ -1,46 +1,31 @@
 import { Router } from "express";
 import multer from "multer";
-import path from "path";
-import fs from "fs";
+import { TEMP_DIR } from "../../lib/temp-files";
+import { PART_SIZE } from "./store-file";
 import {
-    uploadFileController,
     createUploadSessionController,
+    deleteUploadSessionController,
     getUploadSessionController,
     listUploadSessionsController,
+    uploadFileController,
     uploadSessionChunkController,
     verifyUploadSessionController,
 } from "./uploads.controller";
+import { MAX_FILE_SIZE } from "./uploads.service";
 
 const router = Router();
 
-// Configure multer storage to preserve original file extension/name in a unique subdirectory
-const storage = multer.diskStorage({
-    destination: (req, file, cb) => {
-        const uploadDir = path.join(process.cwd(), "uploads");
-        if (!fs.existsSync(uploadDir)) {
-            fs.mkdirSync(uploadDir, { recursive: true });
-        }
-        
-        const uniqueSubdir = path.join(uploadDir, `${Date.now()}_${Math.round(Math.random() * 1e9)}`);
-        fs.mkdirSync(uniqueSubdir, { recursive: true });
-        cb(null, uniqueSubdir);
-    },
-    filename: (req, file, cb) => {
-        cb(null, file.originalname);
-    }
-});
+/** Saves uploads under random names. The sender's file name is only ever used as text. */
+const receive = (field: string, fileSize: number) =>
+    multer({ dest: TEMP_DIR, defParamCharset: "utf8", limits: { fileSize, files: 1 } }).single(field);
 
-const upload = multer({ storage });
+router.post(["/", "/upload"], receive("file", MAX_FILE_SIZE), uploadFileController);
 
-// Single file upload routes
-router.post("/", upload.single("file"), uploadFileController);
-router.post("/upload", upload.single("file"), uploadFileController);
-
-// Upload Session workflow routes
 router.post("/sessions", createUploadSessionController);
 router.get("/sessions", listUploadSessionsController);
 router.get("/sessions/:id", getUploadSessionController);
-router.post("/sessions/:id/chunks/:index", upload.single("chunk"), uploadSessionChunkController);
+router.delete("/sessions/:id", deleteUploadSessionController);
+router.post("/sessions/:id/chunks/:index", receive("chunk", PART_SIZE), uploadSessionChunkController);
 router.post("/sessions/:id/verify", verifyUploadSessionController);
 
 export default router;
