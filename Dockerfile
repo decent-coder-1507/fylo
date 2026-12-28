@@ -20,7 +20,8 @@ RUN mkdir -p /data /app/frontend/.next/cache && chown node:node /data /app/front
 VOLUME /data
 WORKDIR /data
 USER node
-ENV NODE_ENV=production PORT=5000 PATH="/app/backend/node_modules/.bin:$PATH"
+# Inside a container 127.0.0.1 is the container itself. Who can connect is decided by the port that is published.
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=5000 PATH="/app/backend/node_modules/.bin:$PATH"
 EXPOSE 5000
 HEALTHCHECK --start-period=30s CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.PORT}/api/health`).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 CMD ["sh", "-c", "prisma migrate deploy --config /app/backend/prisma.config.ts && exec tsx /app/backend/src/server.ts --web"]

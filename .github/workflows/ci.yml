@@ -16,8 +16,8 @@ jobs:
       # Only read to generate the database client. The tests use an in-memory database.
       DIRECT_DATABASE_URL: postgresql://unused@localhost/unused
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm, cache-dependency-path: backend/package-lock.json }
       - run: npm ci
       - run: npx prisma generate
@@ -35,8 +35,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     defaults: { run: { working-directory: cli } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: "${{ matrix.node }}", cache: npm, cache-dependency-path: cli/package-lock.json }
       - run: npm ci
       - run: npm run build
@@ -49,8 +49,8 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: action } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm, cache-dependency-path: action/package-lock.json }
       - run: npm ci
       - run: npm run typecheck
@@ -63,8 +63,8 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: frontend } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm, cache-dependency-path: frontend/package-lock.json }
       - run: npm ci
       - run: npm run lint
@@ -74,9 +74,14 @@ jobs:
   docker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: cp backend/.env.example backend/.env
       - run: docker compose up --detach --build --wait --wait-timeout 180
-      - run: curl --fail --silent http://localhost:5000/ | grep --quiet Fylo
+      # From outside the container, unlike its own health check
+      - run: curl --fail --silent --show-error http://localhost:5000/ | grep Fylo > /dev/null
+      - name: The API answers, but not without the access token
+        run: |
+          curl --fail --silent --show-error http://localhost:5000/api/health
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://localhost:5000/api/folders)" = 401
       - run: docker compose logs
         if: failure()

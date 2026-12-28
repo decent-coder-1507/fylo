@@ -8,6 +8,8 @@ services:
     environment:
       DATABASE_URL: postgresql://fylo:fylo@db:5432/fylo
       DIRECT_DATABASE_URL: ""
+      # Overrides backend/.env, where 127.0.0.1 would mean the container itself
+      HOST: 0.0.0.0
       PORT: "5000"
     volumes:
       - fylo:/data
