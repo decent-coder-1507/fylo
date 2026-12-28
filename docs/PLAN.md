@@ -150,7 +150,7 @@ On 26 December 2026, in a private test folder that was deleted afterwards: six f
 - A trash. Deleting is final.
 
 **Project upkeep**
-- `npm audit` lists 7 known vulnerabilities in the backend and 3 in the Android action, all rated high. None has a safe update yet. They are in the part of the Telegram library that reads HTML, which Fylo never uses, and in the Prisma command-line tool, which only sees the project's own files and database. The web app and the CLI have none.
+- `npm audit` lists 7 known vulnerabilities in the backend and 3 in the Android action, all rated high. None has a safe update yet. They need deeply nested HTML, which the server never reads and the action never lets through: it writes its own two tags and escapes everything else. The others are in the Prisma command-line tool, which only sees the project's own files and database. The web app and the CLI have none.
 - CI runs every test on Linux, and the CLI on Windows and macOS too. It also builds the Docker image and starts it.
 
 ## The plan

@@ -49,7 +49,15 @@ npm start
 
 Open http://localhost:5000, enter your access token, and sign in to Telegram. Then create a folder and upload a file.
 
-To open Fylo from other devices, put a reverse proxy with HTTPS in front of it. Whoever has the access token can read and delete every file.
+### Opening it from other devices
+
+At first, only the computer that runs Fylo can open it, and the same goes for share links. To change that, point a domain at that computer and put a reverse proxy with HTTPS in front of Fylo. With [Caddy](https://caddyserver.com), this is the whole `Caddyfile`:
+```
+files.example.com {
+    reverse_proxy localhost:5000
+}
+```
+Then open Fylo at that address, so new share links use it too. Whoever has the access token can read and delete every file, so never use plain `http://` over the internet.
 
 ### Turning on AI
 
