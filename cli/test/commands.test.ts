@@ -122,6 +122,12 @@ test("what rm deletes can be restored from the trash, unless it is deleted for g
     assert.equal((await vault.run("trash", "restore", a)).code, 0);
     assert.deepEqual(vault.names(), ["a.txt"]);
 
+    // Someone else empties the trash after the list was read
+    vault.beforeRestore = () => { vault.trash = []; };
+    const late = await vault.runPlain(["trash", "restore", b]);
+    assert.deepEqual([late.code, /no longer in the trash/.test(late.stdout)], [1, true]);
+    vault.trash = [{ ...vault.files[0], id: b }];
+
     assert.equal((await vault.run("trash", "empty")).code, 1, "it asks first");
     assert.equal(vault.trash.length, 1);
     assert.deepEqual((await vault.run("trash", "empty", "--yes")).result, { deleted: 1, failed: 0 });
@@ -131,11 +137,14 @@ test("what rm deletes can be restored from the trash, unless it is deleted for g
 test("the index is restored from the newest copy in Telegram, or from a chosen one", async () => {
     assert.match((await vault.run("index", "restore")).result.error, /no backups/);
     vault.backups = [
-        { id: 7, createdAt: "2026-12-29T10:00:00Z", files: 70, size: 900, encrypted: true, password: "open sesame" },
-        { id: 5, createdAt: "2026-12-28T10:00:00Z", files: 50, size: 800, encrypted: false },
+        // Made by the new, almost empty database, before anyone restored the lost one
+        { id: 9, createdAt: "2026-12-30T10:00:00Z", files: 1, size: 100, encrypted: false, fromThisDatabase: true },
+        { id: 7, createdAt: "2026-12-29T10:00:00Z", files: 70, size: 900, encrypted: true, fromThisDatabase: false, password: "open sesame" },
+        { id: 5, createdAt: "2026-12-28T10:00:00Z", files: 50, size: 800, encrypted: false, fromThisDatabase: false },
     ];
-    assert.deepEqual((await vault.run("index", "backups")).result.map((backup: any) => backup.id), [7, 5]);
+    assert.deepEqual((await vault.run("index", "backups")).result.map((backup: any) => backup.id), [9, 7, 5]);
     assert.equal((await vault.run("index", "restore", "--id", "5")).result.added.files, 50);
+    assert.match((await vault.runPlain(["index", "restore", "--id", "5"])).stdout, /2 of the added file\(s\) are no longer in Telegram/);
     assert.match((await vault.run("index", "restore", "--id", "6")).result.error, /no backup 6/);
     const restore = (password: string) => vault.runPlain(["--json", "index", "restore"], { input: `${password}\n` });
     assert.equal(JSON.parse((await restore("open sesame")).stdout).added.files, 70);

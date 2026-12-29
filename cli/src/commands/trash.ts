@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import path from "path";
-import { api, Trash } from "../api/api-client.js";
+import { api, Restored, Trash } from "../api/api-client.js";
 import { formatBytes, formatTime, printTable } from "../utils/format.js";
 import { logger } from "../utils/logger.js";
 import { confirm } from "../utils/prompt.js";
@@ -31,11 +31,16 @@ export function registerTrashCommands(program: Command): void {
             const unknown = ids.filter((id) => !folders.includes(id) && !files.includes(id));
             if (unknown.length) throw new Error(`Nothing was restored. Not in the trash: ${unknown.join(", ")}`);
 
-            logger.output(await api.restoreFromTrash({ files, folders }), (restored) => {
-                for (const id of restored.folders) console.log(`✔ Restored the folder ${listed.folders.find((folder) => folder.id === id)!.name}`);
-                for (const { name, oldName } of restored.files) {
-                    console.log(`✔ Restored ${name}${oldName ? `, because there is another ${oldName} by now` : ""}`);
-                }
+            const restored = await api.restoreFromTrash({ files, folders });
+            const done = [...restored.folders, ...restored.files].map(({ id }) => id);
+            const gone = ids.filter((id) => !done.includes(id));
+            if (gone.length) process.exitCode = 1;
+            logger.output({ ...restored, gone }, () => {
+                const print = (kind: string, { name, oldName }: Restored) =>
+                    console.log(`✔ Restored ${kind}${name}${oldName ? `, because there is another ${oldName} by now` : ""}`);
+                for (const folder of restored.folders) print("the folder ", folder);
+                for (const file of restored.files) print("", file);
+                for (const id of gone) console.log(`Not restored, because it is no longer in the trash: ${id}`);
             });
         });
 

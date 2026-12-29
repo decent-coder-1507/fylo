@@ -5,9 +5,12 @@ import { formatBytes, formatTime, printTable } from "../utils/format.js";
 import { logger } from "../utils/logger.js";
 import { wholeNumber } from "../utils/options.js";
 import { askSecret } from "../utils/prompt.js";
-function printImported(result) {
-    console.log(`✔ Added ${result.added.files} file(s) and ${result.added.folders} folder(s). ${result.skipped.files} file(s) were already there.`);
-    console.log('Run "fylo doctor" to check them against Telegram.');
+function printImported({ added, skipped, missing }) {
+    console.log(`✔ Added ${added.files} file(s) and ${added.folders} folder(s). ${skipped.files} file(s) were already there.`);
+    if (missing)
+        console.log(`${missing} of the added file(s) are no longer in Telegram, so they can't be opened. "fylo doctor" lists them.`);
+    if (missing === null)
+        console.log('Run "fylo doctor" to check them against Telegram.');
 }
 export function registerIndexCommands(program) {
     const index = program
@@ -50,16 +53,21 @@ export function registerIndexCommands(program) {
         logger.output(await api.listIndexBackups(), (backups) => {
             if (!backups.length)
                 return console.log("There are no backups in this Telegram account.");
-            printTable(["ID", "SAVED", "FILES", "SIZE", "ENCRYPTED"], backups.map((backup) => [backup.id, formatTime(backup.createdAt), backup.files, formatBytes(backup.size), backup.encrypted ? "yes" : "no"]));
+            printTable(["ID", "SAVED", "FILES", "SIZE", "ENCRYPTED", "MADE BY"], backups.map((backup) => [
+                backup.id, formatTime(backup.createdAt), backup.files, formatBytes(backup.size),
+                backup.encrypted ? "yes" : "no", backup.fromThisDatabase ? "this database" : "an earlier database",
+            ]));
         });
     });
     index
         .command("restore")
         .description("Rebuild a lost database from a copy in Telegram. Existing entries are never changed")
-        .option("--id <id>", "Which copy to use. Without it, the newest. \"fylo index backups\" lists them", wholeNumber(1))
+        .option("--id <id>", "Which copy to use. Without it, the newest one of an earlier database. \"fylo index backups\" lists them", wholeNumber(1))
         .action(async (options) => {
         const backups = await api.listIndexBackups();
-        const backup = options.id ? backups.find(({ id }) => id === options.id) : backups[0];
+        // A new database may already have made a copy of the little that is in it
+        const best = backups.find((backup) => !backup.fromThisDatabase) ?? backups[0];
+        const backup = options.id ? backups.find(({ id }) => id === options.id) : best;
         if (!backup)
             throw new Error(options.id ? `There is no backup ${options.id}` : "There are no backups in this Telegram account");
         logger.info(`Restoring the copy of ${formatTime(backup.createdAt)} with ${backup.files} file(s)...`);

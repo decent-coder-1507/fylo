@@ -31,6 +31,8 @@ const defaults = {
     /** Changes what arrives at the server. */
     transfer: (data: Buffer) => data,
     uploadDelay: 0,
+    /** Runs when the server is asked to restore from the trash, before it looks. */
+    beforeRestore: () => {},
     check: (_ids: string[]): { status?: number; body: any } => ({ body: [] }),
 };
 
@@ -44,7 +46,7 @@ export async function createVault() {
         files: [] as StoredFile[],
         links: [] as any[],
         trash: [] as StoredFile[],
-        backups: [] as { id: number; createdAt: string; files: number; size: number; encrypted: boolean; password?: string }[],
+        backups: [] as { id: number; createdAt: string; files: number; size: number; encrypted: boolean; fromThisDatabase: boolean; password?: string }[],
         /** Every request so far, such as "POST /uploads". */
         requests: [] as string[],
         mostUploadsAtOnce: 0,
@@ -199,6 +201,7 @@ export async function createVault() {
             return { body: { days: 30, folders: [], files: files.slice(page - 1, page), nextPage: page < files.length ? page + 1 : null } };
         }
         if (route === "POST trash" && id === "restore") {
+            vault.beforeRestore();
             const { files } = await request.json();
             const restored = vault.trash.filter((file) => files.includes(file.id));
             vault.trash = vault.trash.filter((file) => !files.includes(file.id));
@@ -215,7 +218,7 @@ export async function createVault() {
             if (backup.password && password !== backup.password) {
                 return { status: 400, body: { error: "Wrong", code: password ? "WRONG_PASSWORD" : "PASSWORD_NEEDED" } };
             }
-            return { body: { added: { files: backup.files, folders: 1 }, skipped: { files: 0, folders: 0 } } };
+            return { body: { added: { files: backup.files, folders: 1 }, skipped: { files: 0, folders: 0 }, missing: backup.id === 5 ? 2 : null } };
         }
 
         if (route === "POST files" && id === "check") return vault.check((await request.json()).ids);

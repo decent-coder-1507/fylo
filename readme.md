@@ -172,7 +172,7 @@ The database is the only record of which Telegram messages hold which files. Aft
 If you lose the database, set up a new server, sign in with the same Telegram account, and choose **Restore** on the home page. Or use the command line:
 ```bash
 fylo index backups                  # The copies in Telegram
-fylo index restore                  # Rebuild the database from the newest one, then run: fylo doctor
+fylo index restore                  # Rebuild a lost database from its newest copy, then run: fylo doctor
 fylo index backup                   # Save a copy now
 fylo index export fylo-index.json   # Save a copy as a file, to keep somewhere else too
 fylo index import fylo-index.json

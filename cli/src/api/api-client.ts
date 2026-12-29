@@ -71,6 +71,22 @@ export interface IndexBackup {
     files: number;
     size: number;
     encrypted: boolean;
+    /** Made by the database that is in use now, so it has nothing that is missing from it. */
+    fromThisDatabase: boolean;
+}
+
+export interface ImportResult {
+    added: { files: number; folders: number };
+    skipped: { files: number; folders: number };
+    /** How many of the added files are not in Telegram. Null if there were too many to check. */
+    missing: number | null;
+}
+
+/** With its old name, if another one has that by now. */
+export interface Restored {
+    id: string;
+    name: string;
+    oldName?: string;
 }
 
 export interface ShareLink {
@@ -257,7 +273,7 @@ class ApiClient {
         return trash;
     }
 
-    public restoreFromTrash(selection: { files: string[]; folders: string[] }): Promise<{ files: { id: string; name: string; oldName?: string }[]; folders: string[] }> {
+    public restoreFromTrash(selection: { files: string[]; folders: string[] }): Promise<{ files: Restored[]; folders: Restored[] }> {
         return this.slowRequest("/trash/restore", { json: selection, repeatable: false });
     }
 
@@ -277,12 +293,12 @@ class ApiClient {
         return this.request("/index", { read: (response) => response.text() });
     }
 
-    public importIndex(index: string): Promise<{ added: Record<string, number>; skipped: Record<string, number> }> {
+    public importIndex(index: string): Promise<ImportResult> {
         return this.slowRequest("/index", { body: index, headers: { "Content-Type": "application/json" }, repeatable: false });
     }
 
     /** Saves a copy of the index in Telegram now. */
-    public backUpIndex(): Promise<{ newest: Omit<IndexBackup, "id"> & { folders: number } }> {
+    public backUpIndex(): Promise<{ newest: Omit<IndexBackup, "id" | "fromThisDatabase"> & { folders: number } }> {
         return this.slowRequest("/index/backup", { repeatable: false });
     }
 
@@ -290,7 +306,7 @@ class ApiClient {
         return this.request("/index/backups");
     }
 
-    public restoreIndexBackup(backupId: number, password?: string): Promise<{ added: Record<string, number>; skipped: Record<string, number> }> {
+    public restoreIndexBackup(backupId: number, password?: string): Promise<ImportResult> {
         return this.slowRequest(`/index/backups/${backupId}/restore`, { json: { password }, repeatable: false });
     }
 

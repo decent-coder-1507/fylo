@@ -28,12 +28,19 @@ export function registerTrashCommands(program) {
         const unknown = ids.filter((id) => !folders.includes(id) && !files.includes(id));
         if (unknown.length)
             throw new Error(`Nothing was restored. Not in the trash: ${unknown.join(", ")}`);
-        logger.output(await api.restoreFromTrash({ files, folders }), (restored) => {
-            for (const id of restored.folders)
-                console.log(`✔ Restored the folder ${listed.folders.find((folder) => folder.id === id).name}`);
-            for (const { name, oldName } of restored.files) {
-                console.log(`✔ Restored ${name}${oldName ? `, because there is another ${oldName} by now` : ""}`);
-            }
+        const restored = await api.restoreFromTrash({ files, folders });
+        const done = [...restored.folders, ...restored.files].map(({ id }) => id);
+        const gone = ids.filter((id) => !done.includes(id));
+        if (gone.length)
+            process.exitCode = 1;
+        logger.output({ ...restored, gone }, () => {
+            const print = (kind, { name, oldName }) => console.log(`✔ Restored ${kind}${name}${oldName ? `, because there is another ${oldName} by now` : ""}`);
+            for (const folder of restored.folders)
+                print("the folder ", folder);
+            for (const file of restored.files)
+                print("", file);
+            for (const id of gone)
+                console.log(`Not restored, because it is no longer in the trash: ${id}`);
         });
     });
     trash
