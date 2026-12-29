@@ -9,6 +9,7 @@ import { count } from "@/lib/format";
 import { forgetDeleted, refreshLists, refreshRestored } from "@/lib/queries";
 
 const UNDO_MS = 10_000;
+const ELSEWHERE = "It was restored or deleted for good somewhere else.";
 
 interface Named {
   id: string;
@@ -38,14 +39,20 @@ export function useRestore() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ files, folders }: Change) => restoreFromTrash({ files, folders }),
-    onSuccess: ({ files }, { name }) => {
-      const renamed = files.filter(({ oldName }) => oldName);
+    onSuccess: (restored, { name, files, folders }) => {
+      const asked = files.length + folders.length;
+      if (!restored.length) return toast.error(`Couldn't restore ${name}`, { description: `Nothing of it is in the trash. ${ELSEWHERE}` });
+      if (restored.length < asked) {
+        return toast(`Restored ${restored.length} of ${asked}`, { description: `The rest is no longer in the trash. ${ELSEWHERE}` });
+      }
+
+      const renamed = restored.filter(({ oldName }) => oldName);
       toast(`Restored ${name}`, {
         description:
           renamed.length === 1
             ? `It is now called ${renamed[0].name}, because its old name was taken.`
             : renamed.length > 1
-              ? `${count(renamed.length, "file")} got a new name, because the old one was taken.`
+              ? `${renamed.length} of them got a new name, because the old one was taken.`
               : undefined,
       });
     },

@@ -36,15 +36,22 @@ export function RestoreDialog({ onClose }: { onClose: () => void }) {
   const work = useListMutation(restore);
 
   const backups = found.data ?? [];
-  const chosen = backups.find(({ id }) => id === chosenId) ?? backups[0];
+  // A new database may already have made a copy of the little that is in it
+  const chosen = backups.find(({ id }) => id === chosenId) ?? backups.find(({ fromThisDatabase }) => !fromThisDatabase) ?? backups[0];
 
   const start = (source: Source) => {
     setProblem(null);
     work.mutate(source, {
-      onSuccess: ({ added, skipped }) => {
-        toast.success(`Added ${count(added.files, "file")} and ${count(added.folders, "folder")}`, {
-          description: skipped.files ? `${count(skipped.files, "file")} were already known.` : undefined,
-        });
+      onSuccess: ({ added, skipped, missing }) => {
+        const title = `Added ${count(added.files, "file")} and ${count(added.folders, "folder")}`;
+        if (missing) {
+          toast.warning(title, {
+            description: `${missing === added.files ? "None of the files are" : `${missing} of the files are no longer`} in Telegram, so they can't be opened.`,
+            duration: 20_000,
+          });
+        } else {
+          toast.success(title, { description: skipped.files ? `${count(skipped.files, "file")} were already known.` : undefined });
+        }
         onClose();
       },
       onError: (error) => {
@@ -69,7 +76,10 @@ export function RestoreDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title="Restore the index" onClose={onClose}>
       <form onSubmit={handleSubmit} noValidate>
-        <p className="text-pretty">This adds the files and folders that are missing here. It never changes or removes anything.</p>
+        <p className="text-pretty">
+          This adds the files and folders that are missing here. It never changes or removes anything. Files that were deleted for good
+          can&apos;t come back.
+        </p>
 
         {telegramProblem ? (
           <p className="mt-4 text-ink-2">{`${telegramProblem} to see the copies that are in your account.`}</p>
@@ -100,6 +110,7 @@ export function RestoreDialog({ onClose }: { onClose: () => void }) {
                   />
                   <span title={formatFullDate(backup.createdAt)}>
                     {`${formatDate(backup.createdAt)}, ${count(backup.files, "file")}${backup.encrypted ? ", encrypted" : ""}`}
+                    {backup.fromThisDatabase && <span className="text-ink-2">, made by the current database</span>}
                   </span>
                 </label>
               ))}

@@ -207,11 +207,22 @@ export interface IndexBackup {
   files: number;
   size: number;
   encrypted: boolean;
+  /** Made by the database that is in use now, so it has nothing that is missing from it */
+  fromThisDatabase: boolean;
 }
 
 export interface ImportResult {
   added: { folders: number; files: number };
   skipped: { folders: number; files: number };
+  /** How many of the added files are not in Telegram. Null if there were too many to check */
+  missing: number | null;
+}
+
+/** With its old name, if another one has that by now */
+export interface Restored {
+  id: string;
+  name: string;
+  oldName?: string;
 }
 
 const data = async <T>(request: Promise<{ data: T }>) => (await request).data;
@@ -300,9 +311,12 @@ export async function moveToTrash({ files, folders }: TrashSelection) {
   for (const part of inParts({ files, folders: [] })) await api.post("/trash", { files: part.files });
 }
 export async function restoreFromTrash(selection: TrashSelection) {
-  const files: { id: string; name: string; oldName?: string }[] = [];
-  for (const part of inParts(selection)) files.push(...(await lateData<{ files: typeof files }>(api.post("/trash/restore", part))).files);
-  return { files };
+  const restored: Restored[] = [];
+  for (const part of inParts(selection)) {
+    const { files, folders } = await lateData<{ files: Restored[]; folders: Restored[] }>(api.post("/trash/restore", part));
+    restored.push(...folders, ...files);
+  }
+  return restored;
 }
 export async function deleteFromTrash(selection: TrashSelection) {
   const total: DeleteResult = { deleted: 0, failed: 0 };
