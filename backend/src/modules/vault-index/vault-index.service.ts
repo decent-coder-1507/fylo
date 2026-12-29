@@ -1,6 +1,9 @@
 import prisma from "../../lib/db/prisma";
 import { HttpError } from "../../lib/http-error";
+import { withFolderLock } from "../../lib/lock";
+import { isTelegramReady } from "../../lib/telegram/auth";
 import { withStorage } from "../../lib/telegram/stored-file";
+import { checkFiles } from "../files/files.integrity";
 
 /**
  * The index is the database's map of which Telegram messages hold which files. With a saved copy, a
@@ -9,15 +12,23 @@ import { withStorage } from "../../lib/telegram/stored-file";
 const FORMAT = "fylo-index";
 const VERSION = 1;
 const PAGE_SIZE = 500;
+/** Postgres takes a limited number of values in one statement, and a large file has hundreds of parts. */
+const PARTS_PER_INSERT = 5000;
+/** Files that are checked against Telegram after an import. */
+const MAX_CHECKED = 1000;
 
 const FILE_FIELDS = [
     "id", "name", "mimeType", "size", "checksum", "telegramMessageId", "folderId", "isChunked", "totalChunks",
     "projectName", "projectVersion", "commitHash", "branchName", "buildEnv", "tags", "uploaderName", "uploaderEmail",
-    "createdAt",
+    "createdAt", "deletedAt", "deletedWithFolder",
 ] as const;
+const FOLDER_FIELDS = ["id", "name", "accessHash", "description", "createdAt", "deletedAt"] as const;
 
 const pick = (source: any, fields: readonly string[]) =>
     Object.fromEntries(fields.filter((field) => source[field] !== undefined).map((field) => [field, source[field]]));
+
+const inBatches = <T>(items: T[], size: number): T[][] =>
+    Array.from({ length: Math.ceil(items.length / size) }, (_, index) => items.slice(index * size, (index + 1) * size));
 
 export async function exportIndex() {
     // One snapshot, so files added or deleted meanwhile can't shift the pages or refer to a folder that is not listed
@@ -57,7 +68,7 @@ async function readIndex(db: typeof prisma) {
         version: VERSION,
         exportedAt: new Date().toISOString(),
         folders: folders.map((folder) => ({
-            ...pick(folder, ["id", "name", "accessHash", "description", "createdAt"]),
+            ...pick(folder, FOLDER_FIELDS),
             telegramId: folder.telegramId.toString(),
         })),
         files,
@@ -80,42 +91,88 @@ export async function importIndex(index: any) {
         throw new HttpError(400, `The index lists "${stray.name}" in a folder it does not describe`);
     }
 
+    // What was in the trash gets its full time there again
+    const now = new Date();
     const added = { folders: 0, files: 0 };
-    const folderIds = new Map<string, string>();
+    const folderIds = new Map<string | null, string | null>([[null, null]]);
     for (const folder of index.folders) {
         const telegramId = BigInt(folder.telegramId);
         let existing = await prisma.folder.findUnique({ where: { telegramId } });
         if (!existing) {
-            existing = await prisma.folder.create({
-                data: { ...pick(folder, ["id", "name", "accessHash", "description", "createdAt"]), telegramId } as any,
-            });
+            const deletedAt = folder.deletedAt ? now : null;
+            existing = await prisma.folder.create({ data: { ...pick(folder, FOLDER_FIELDS), deletedAt, telegramId } as any });
             added.folders++;
         }
         folderIds.set(folder.id, existing.id);
     }
 
-    for (const file of index.files) {
-        if (await prisma.file.findUnique({ where: { id: file.id } })) continue;
-
-        const folderId = file.folderId ? folderIds.get(file.folderId) : null;
-        const { deduplicated, ...plan } = file.upload ?? {};
-        await prisma.file.create({
-            data: {
-                ...pick(file, FILE_FIELDS),
-                folderId,
-                chunks: { create: (file.chunks ?? []).map((chunk: any) => pick(chunk, ["chunkIndex", "telegramMessageId", "size"])) },
-                ...(file.upload && {
-                    uploadSession: {
-                        create: {
-                            fileName: file.name, mimeType: file.mimeType, size: file.size ?? 0, folderId, checksum: file.checksum,
-                            status: "COMPLETED", deduplicated: Boolean(deduplicated), plan,
-                        },
-                    },
-                }),
-            } as any,
-        });
-        added.files++;
+    const files = [...new Map<string, any>(index.files.map((file: any) => [file.id, file])).values()];
+    const byFolder = new Map<string | null, any[]>();
+    for (const file of files) {
+        const folderId = folderIds.get(file.folderId || null)!;
+        if (!byFolder.has(folderId)) byFolder.set(folderId, []);
+        byFolder.get(folderId)!.push(file);
     }
+    const addedIds: string[] = [];
+    for (const [folderId, group] of byFolder) {
+        // In batches, because a large vault on a remote database would otherwise take hours
+        for (const batch of inBatches(group, PAGE_SIZE)) {
+            addedIds.push(...await withFolderLock(folderId, () => addFiles(batch, folderId, now)));
+        }
+    }
+    added.files = addedIds.length;
 
-    return { added, skipped: { folders: index.folders.length - added.folders, files: index.files.length - added.files } };
+    return {
+        added,
+        skipped: { folders: index.folders.length - added.folders, files: index.files.length - added.files },
+        missing: await countMissing(addedIds),
+    };
+}
+
+/** Adds the files of one folder that the database doesn't have, and returns their IDs. */
+async function addFiles(files: any[], folderId: string | null, now: Date): Promise<string[]> {
+    const folder = folderId ? await prisma.folder.findUnique({ where: { id: folderId } }) : null;
+    if (folderId && !folder) return []; // It was deleted for good in the meantime
+
+    const known = await prisma.file.findMany({ where: { id: { in: files.map(({ id }) => id) } }, select: { id: true } });
+    const knownIds = new Set(known.map(({ id }) => id));
+    const missing = files.filter(({ id }) => !knownIds.has(id));
+    if (!missing.length) return [];
+
+    const folderDeletedAt = folder?.deletedAt ?? null;
+    const stateOf = (file: any) => file.deletedAt && !file.deletedWithFolder
+        ? { deletedAt: now, deletedWithFolder: false }
+        // The others are where their folder is. It may have been deleted or restored since the index was saved.
+        : { deletedAt: folderDeletedAt, deletedWithFolder: folderDeletedAt !== null };
+    const parts = missing.flatMap((file) =>
+        (file.chunks ?? []).map((chunk: any) => ({ ...pick(chunk, ["chunkIndex", "telegramMessageId", "size"]), fileId: file.id })));
+    const uploads = missing.filter((file) => file.upload).map((file) => {
+        const { deduplicated, ...plan } = file.upload;
+        return {
+            fileId: file.id, fileName: file.name, mimeType: file.mimeType, size: file.size ?? 0, folderId,
+            checksum: file.checksum, status: "COMPLETED" as const, deduplicated: Boolean(deduplicated), plan,
+        };
+    });
+    await prisma.$transaction([
+        prisma.file.createMany({ data: missing.map((file) => ({ ...pick(file, FILE_FIELDS), ...stateOf(file), folderId })) as any }),
+        ...inBatches(parts, PARTS_PER_INSERT).map((data) => prisma.fileChunk.createMany({ data })),
+        prisma.uploadSession.createMany({ data: uploads }),
+    ]);
+    return missing.map(({ id }) => id);
+}
+
+/**
+ * An older index also lists files that were deleted for good since, and nothing in it tells them apart. Returns how
+ * many of the added files are not in Telegram, or null if that is unknown: a whole vault takes too long to check here.
+ */
+async function countMissing(ids: string[]): Promise<number | null> {
+    if (!ids.length) return 0;
+    if (ids.length > MAX_CHECKED) return null;
+    try {
+        if (!(await isTelegramReady())) return null;
+        return (await checkFiles(ids)).filter(({ status }) => status === "missing").length;
+    } catch (error) {
+        console.error("⚠️ Could not check the added files against Telegram:", error);
+        return null;
+    }
 }

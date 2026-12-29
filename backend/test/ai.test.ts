@@ -11,7 +11,7 @@ const {
 } = await import("../src/modules/ai/index.ts");
 const { applyAiSetting, nextAiJob, nextEmbedding } = await import("../src/modules/jobs/worker.ts");
 const { JobLane } = await import("../src/modules/jobs/job-lane.ts");
-const { retryAiProcessing } = await import("../src/modules/ai-processing/ai-processing.service.ts");
+const { embedFile, retryAiProcessing } = await import("../src/modules/ai-processing/ai-processing.service.ts");
 const { exportIndex, importIndex } = await import("../src/modules/vault-index/vault-index.service.ts");
 const { client } = await import("../src/lib/telegram/client.ts");
 
@@ -124,6 +124,26 @@ test("a file with bad answers doesn't hold up the others, and fails after three 
     }
     const job = await aiJob(bad.id);
     assert.deepEqual([job.status, job.attempts], ["FAILED", 3]);
+});
+
+test("the text of a file that is deleted while it is read is sent to nobody, until the file is restored", async () => {
+    const file = await add("private.md", "Private text");
+    const setDeletedAt = (deletedAt: Date | null) => prisma.file.update({ where: { id: file.id }, data: { deletedAt } });
+    const original = client.downloadMedia as any;
+    client.downloadMedia = (async (message: any) => { await setDeletedAt(new Date()); return original(message); }) as any;
+    try {
+        await drain(nextAiJob);
+    } finally {
+        client.downloadMedia = original;
+    }
+    await embedFile(file.id);
+    assert.deepEqual([prompts, embedded], [[], []]);
+    assert.deepEqual([(await aiJob(file.id)).status, (await aiJob(file.id)).attempts], ["PENDING", 0]);
+
+    await setDeletedAt(null);
+    await drain(nextAiJob);
+    assert.equal((await aiJob(file.id)).status, "COMPLETED");
+    assert.match(prompts[0], /Private text/);
 });
 
 test("an answer without a summary is not a result", async () => {

@@ -2,7 +2,7 @@ import { Api } from "telegram";
 import { HttpError } from "../../lib/http-error";
 import { client, forgetSession, saveSession } from "../../lib/telegram/client";
 import { withStallLimit } from "../../lib/telegram/requests";
-import { aiLane, previewLane } from "../jobs/job-lane";
+import { aiLane, backupLane, previewLane, trashLane } from "../jobs/job-lane";
 
 type SignInStatus = "idle" | "waiting_code" | "waiting_password" | "error";
 
@@ -47,8 +47,7 @@ class SignIn {
             saveSession();
             this.finish("idle");
             console.log("✅ Signed in to Telegram");
-            previewLane.wake();
-            aiLane.wake();
+            for (const lane of [previewLane, aiLane, trashLane, backupLane]) lane.wake();
         }, (error) => {
             if (this.cancelled) return;
             console.error("❌ Signing in to Telegram failed:", describe(error));

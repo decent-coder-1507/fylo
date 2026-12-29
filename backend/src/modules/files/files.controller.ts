@@ -4,8 +4,9 @@ import { respondWhenDone } from "../../lib/respond-when-done";
 import { createDownloadTicket } from "../../middleware/download-ticket";
 import { searchFilesService } from "../search/search.service";
 import { checkFiles, repairFile } from "./files.integrity";
+import { trashFiles } from "../trash/trash.service";
 import { sendFile } from "./file-delivery";
-import { deleteFileService, getFileService, getStoredFile, listFilesService, renameFileService } from "./files.service";
+import { deleteFileForever, getFileService, getStoredFile, listFilesService, renameFileService } from "./files.service";
 
 export const downloadFileController = async (req: Request, res: Response) => {
     await sendFile(req.params.id as string, req, res, { inline: req.query.inline === "true", allowRange: true });
@@ -64,7 +65,11 @@ export const searchFilesController = async (req: Request, res: Response) => {
     }));
 };
 
+/** Moves a file to the trash, or deletes it for good, from there too, if that is asked for. */
 export const deleteFileController = async (req: Request, res: Response) => {
-    await deleteFileService(req.params.id as string);
+    const id = req.params.id as string;
+    const isPermanent = req.query.permanent === "true";
+    const found = isPermanent ? await deleteFileForever(id, {}) : (await trashFiles([id])).files > 0;
+    if (!found) throw new HttpError(404, "File not found");
     res.json({ success: true });
 };

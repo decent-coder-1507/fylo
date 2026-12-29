@@ -101,8 +101,8 @@ export async function storeFile(filePath: string, options: {
 
     const stored = await api.uploadFile(session, content ?? fs.readFileSync(filePath));
     if (stored.checksum !== checksum) {
-        await api.deleteFile(stored.id).catch((error) => {
-            throw new Error(`The server stored something else than was sent, and removing it failed. Use: fylo rm ${stored.id} (${error.message})`);
+        await api.deleteFile(stored.id, { permanent: true }).catch((error) => {
+            throw new Error(`The server stored something else than was sent, and removing it failed. Use: fylo rm --permanent ${stored.id} (${error.message})`);
         });
         throw new Error("The server stored something else than was sent, so the new copy was removed. Try again");
     }

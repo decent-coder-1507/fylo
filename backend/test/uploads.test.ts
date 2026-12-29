@@ -9,8 +9,8 @@ import { pg, prisma } from "./postgres.ts";
 const { install, tg, TOKEN } = await import("./fakes.ts");
 const { client } = await install();
 const { largeFile, messageCount, newFolder, read, upload } = await import("./helpers.ts");
-const { deleteFileService } = await import("../src/modules/files/files.service.ts");
-const { deleteFolderService } = await import("../src/modules/folders/folders.service.ts");
+const { deleteFileForever } = await import("../src/modules/files/files.service.ts");
+const { deleteFolderForever } = await import("../src/modules/folders/folders.service.ts");
 const { clearTempFiles } = await import("../src/lib/temp-files.ts");
 const app = (await import("../src/app.ts")).default;
 
@@ -120,14 +120,14 @@ test("a folder deleted during an upload stops it", async () => {
     const data = largeFile(4);
     const session = await startSession("late.zip", data.length, folder.id);
     await sendPart(session.id, 0, partsOf(data)[0]);
-    await deleteFolderService(folder.id);
+    await deleteFolderForever(folder.id, {});
     assert.equal((await sendPart(session.id, 1, partsOf(data)[1])).status, 404);
 
     const other = await newFolder("Also short-lived");
     const sending = pause("sendFile");
     const uploading = upload("small.txt", Buffer.from("small"), other.id);
     await sending.reached;
-    await deleteFolderService(other.id);
+    await deleteFolderForever(other.id, {});
     sending.release();
     await assert.rejects(uploading, /There is no folder/);
     assert.equal(await prisma.file.count({ where: { name: { in: ["late.zip", "small.txt"] } } }), 0);
@@ -170,7 +170,7 @@ test("a duplicate recorded while the original is being deleted keeps its bytes",
     const checking = pause("getMessages");
     const copying = upload("b.bin", data, folder.id);
     await checking.reached;
-    const deleting = deleteFileService(original.id);
+    const deleting = deleteFileForever(original.id, {});
     checking.release();
     const copy = await copying;
     await deleting;
@@ -181,7 +181,7 @@ test("deleting both copies at once removes the shared message", async () => {
     const folder = await newFolder("Both");
     const data = Buffer.alloc(3000, 8);
     const [a, b] = [await upload("a.bin", data, folder.id), await upload("b.bin", data, folder.id)];
-    await Promise.all([deleteFileService(a.id), deleteFileService(b.id)]);
+    await Promise.all([deleteFileForever(a.id, {}), deleteFileForever(b.id, {})]);
     assert.equal(tg.get(String(folder.telegramId))!.size, 0);
 });
 
@@ -191,8 +191,8 @@ test("a file or folder stays when Telegram refuses to delete it", async () => {
     const { deleteMessages, invoke } = client as any;
     (client as any).deleteMessages = (client as any).invoke = async () => { throw Object.assign(new Error("MESSAGE_DELETE_FORBIDDEN"), { code: 403 }); };
     try {
-        assert.equal((await api("DELETE", `/files/${file.id}`)).status, 500);
-        assert.equal((await api("DELETE", `/folders/${folder.id}`)).status, 500);
+        assert.equal((await api("DELETE", `/files/${file.id}?permanent=true`)).status, 500);
+        await assert.rejects(deleteFolderForever(folder.id, {}), /FORBIDDEN/);
     } finally {
         Object.assign(client, { deleteMessages, invoke });
     }
@@ -200,7 +200,7 @@ test("a file or folder stays when Telegram refuses to delete it", async () => {
 
     (client as any).invoke = async () => { throw Object.assign(new Error("CHANNEL_PRIVATE"), { code: 400, errorMessage: "CHANNEL_PRIVATE" }); };
     try {
-        assert.equal((await api("DELETE", `/folders/${folder.id}`)).status, 200, "a channel that is already gone is no obstacle");
+        assert.equal(await deleteFolderForever(folder.id, {}), true, "a channel that is already gone is no obstacle");
     } finally {
         (client as any).invoke = invoke;
     }
@@ -234,7 +234,7 @@ test("an upload whose file was deleted can't bring it back or harm a duplicate",
     await sendPart(session.id, 0, first);
     await sendPart(session.id, 1, second);
     const file = (await api("POST", `/uploads/sessions/${session.id}/verify`)).body;
-    await deleteFileService(file.id);
+    await deleteFileForever(file.id, {});
 
     assert.equal((await api("POST", `/uploads/sessions/${session.id}/verify`)).status, 409);
     assert.equal((await sendPart(session.id, 0, first)).status, 409);
@@ -251,7 +251,7 @@ test("an upload whose file was deleted can't bring it back or harm a duplicate",
     const { telegramMessageId, isChunked, totalChunks, size } = original;
     const parts = await prisma.fileChunk.findMany({ where: { fileId: original.id }, select: { chunkIndex: true, telegramMessageId: true, size: true } });
     const copy = await prisma.file.create({ data: { name: "two.zip", folderId: folder.id, telegramMessageId, isChunked, totalChunks, size, chunks: { create: parts } } });
-    await deleteFileService(original.id);
+    await deleteFileForever(original.id, {});
     assert.equal((await api("DELETE", `/uploads/sessions/${other.id}`)).status, 200);
     assert.ok((await read(copy.id)).equals(data));
 });

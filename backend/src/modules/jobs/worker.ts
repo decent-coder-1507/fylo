@@ -8,11 +8,16 @@ import {
     AI_OFF_REASON, embeddingFailures, embedFile, PROCESSING_LEASE_MS, processAiProcessingJob,
 } from "../ai-processing/ai-processing.service";
 import { globalPreviewManager, STALL_TIMEOUT_MS } from "../previews/preview.manager";
-import { aiLane, embeddingLane, previewLane, StepResult } from "./job-lane";
+import { emptyExpired } from "../trash/trash.service";
+import { nextBackup } from "../vault-index/index-backup.service";
+import { aiLane, backupLane, embeddingLane, previewLane, StepResult, trashLane } from "./job-lane";
 
 const RETRY_AFTER_MS = 60_000;
 const MAX_AI_ATTEMPTS = 3;
 const ago = (ms: number) => new Date(Date.now() - ms);
+
+/** Files in the trash have to wait. Above all, their text may not be sent to an AI service. */
+const isLive = { file: { deletedAt: null } } as const;
 
 /** New jobs first and then the one tried longest ago, so a job that keeps failing doesn't hold up the others. */
 const nextInLine = [{ startedAt: { sort: "asc", nulls: "first" } }, { createdAt: "asc" }] as const;
@@ -22,6 +27,7 @@ export async function nextPreview(): Promise<StepResult> {
 
     const due = await prisma.filePreview.findFirst({
         where: {
+            ...isLive,
             OR: [
                 { status: PreviewStatus.PENDING, lastAttemptAt: null },
                 { status: PreviewStatus.PENDING, lastAttemptAt: { lt: ago(RETRY_AFTER_MS) } },
@@ -37,7 +43,7 @@ export async function nextPreview(): Promise<StepResult> {
     }
 
     const unfinished = await prisma.filePreview.count({
-        where: { status: { in: [PreviewStatus.PENDING, PreviewStatus.PROCESSING] } },
+        where: { ...isLive, status: { in: [PreviewStatus.PENDING, PreviewStatus.PROCESSING] } },
     });
     return unfinished > 0 ? "waiting" : "idle";
 }
@@ -59,6 +65,7 @@ export async function nextAiJob(): Promise<StepResult> {
 
     const due = await prisma.fileAiProcessing.findFirst({
         where: {
+            ...isLive,
             OR: [
                 { status: AiProcessingStatus.PENDING, startedAt: null },
                 { status: AiProcessingStatus.PENDING, startedAt: { lt: ago(RETRY_AFTER_MS) } },
@@ -77,13 +84,14 @@ export async function nextAiJob(): Promise<StepResult> {
     }
 
     const unfinished = await prisma.fileAiProcessing.count({
-        where: { status: { in: [AiProcessingStatus.PENDING, AiProcessingStatus.PROCESSING] } },
+        where: { ...isLive, status: { in: [AiProcessingStatus.PENDING, AiProcessingStatus.PROCESSING] } },
     });
     return unfinished > 0 ? "waiting" : "idle";
 }
 
 const findUnembedded = (failures: number) => prisma.file.findFirst({
     where: {
+        deletedAt: null,
         id: { notIn: [...embeddingFailures].filter(([, count]) => count >= failures).map(([id]) => id) },
         aiProcessing: {
             OR: [
@@ -140,17 +148,17 @@ export async function removeOldDownloads(): Promise<void> {
     }
 }
 
-/** Makes previews, AI summaries and search vectors in the background of the server process. */
+/** Runs what happens in the background of the server process: previews, AI, emptying the trash and index backups. */
 export async function startWorker(): Promise<void> {
     await removeOldDownloads().catch((error) => console.error("⚠️ Could not remove old temporary files:", error));
     previewLane.start(nextPreview);
     await applyAiSetting().catch((error) => console.error("[AI] Could not update waiting files:", error));
     aiLane.start(nextAiJob);
     embeddingLane.start(nextEmbedding);
+    trashLane.start(emptyExpired);
+    backupLane.start(nextBackup);
 }
 
 export function stopWorker(): void {
-    previewLane.stop();
-    aiLane.stop();
-    embeddingLane.stop();
+    for (const lane of [previewLane, aiLane, embeddingLane, trashLane, backupLane]) lane.stop();
 }

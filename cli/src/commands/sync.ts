@@ -147,7 +147,7 @@ async function deleteObsolete(obsolete: Result["obsolete"], options: any, result
     if (!obsolete.length) return;
     result.obsolete = obsolete;
     const names = listed(obsolete.map(({ file }) => file));
-    if (!options.delete) return logger.info(`${obsolete.length} file(s) are only in the vault. Add --delete to remove them: ${names}`);
+    if (!options.delete) return logger.info(`${obsolete.length} file(s) are only in the vault. Add --delete to move them to the trash: ${names}`);
 
     const reason = reasonNotToDelete(result);
     if (reason) {
@@ -158,7 +158,7 @@ async function deleteObsolete(obsolete: Result["obsolete"], options: any, result
         [result.deleted, result.obsolete] = [obsolete, []];
         return;
     }
-    if (!options.yes && !(await confirm(`Delete ${obsolete.length} file(s) from the vault? ${names}`))) {
+    if (!options.yes && !(await confirm(`Move ${obsolete.length} file(s) that are gone locally to the trash? ${names}`))) {
         return logger.info("Nothing was deleted. Use --yes to delete without asking.");
     }
 
@@ -167,7 +167,7 @@ async function deleteObsolete(obsolete: Result["obsolete"], options: any, result
         try {
             await api.deleteFile(id);
             result.deleted.push({ file, id });
-            logger.info(`✔ Deleted ${file}`);
+            logger.info(`✔ Moved ${file} to the trash`);
         } catch (error: any) {
             result.failed.push({ file, action: "delete", error: error.message });
             logger.error(`Could not delete ${file}`, error);
@@ -195,7 +195,7 @@ export function registerSyncCommands(program: Command): void {
         .description("Upload the new and changed files of a local folder")
         .option("-f, --folder <id>", "ID of the folder in the vault")
         .option("-n, --name <name>", "Name of the folder in the vault. It is created if needed. Defaults to the local folder's name")
-        .option("-d, --delete", "Also delete files from the vault that are gone locally. Needs --name or --folder")
+        .option("-d, --delete", "Also move files to the trash that are gone locally. Needs --name or --folder")
         .option("--max-delete <count>", "Stop before changing anything if more files than this would be deleted", wholeNumber(0))
         .option("--yes", "Delete without asking")
         .option("--keep-versions", "Keep the earlier copy of every changed file")
@@ -214,7 +214,7 @@ export function registerSyncCommands(program: Command): void {
 
         const scan = scanFolder(root, options);
         if (options.delete && !scan.files.length) {
-            throw new Error(`There are no files to upload in ${root}, so --delete would remove everything from the vault. Nothing was changed`);
+            throw new Error(`There are no files to upload in ${root}, so --delete would empty the folder in the vault. Nothing was changed`);
         }
 
         const folder = await openFolder(options, root);

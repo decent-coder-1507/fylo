@@ -157,14 +157,15 @@ async function startProcessing(fileId: string, source?: NonNullable<Awaited<Retu
 
 /** The file a finished upload became, or null while it is unfinished. */
 async function finishedFile(session: UploadSession) {
-    requireExistingFile(session);
+    await requireExistingFile(session);
     if (!session.fileId) return null;
     return { file: await prisma.file.findUniqueOrThrow({ where: { id: session.fileId } }), deduplicated: session.deduplicated };
 }
 
-/** The plan of a finished upload still lists its parts as stored, but they went with the file when it was deleted. */
-function requireExistingFile({ status, fileId }: UploadSession): void {
-    if (status === "COMPLETED" && !fileId) {
+/** The plan of a finished upload still lists its parts as stored, even when the file was deleted since. */
+async function requireExistingFile({ status, fileId }: UploadSession): Promise<void> {
+    if (status !== "COMPLETED") return;
+    if (!fileId || !(await prisma.file.findUnique({ where: { id: fileId, deletedAt: null } }))) {
         throw new HttpError(409, "The file of this upload was deleted. Start a new upload.", "FILE_DELETED");
     }
 }
@@ -231,7 +232,7 @@ function requireChunk(session: UploadSession, index: number): PlannedChunk {
 export async function uploadChunk(sessionId: string, index: number, filePath: string, expectedChecksum?: string) {
     return withLock(`chunk:${sessionId}:${index}`, async () => {
         const session = await requireSession(sessionId);
-        requireExistingFile(session);
+        await requireExistingFile(session);
         const chunk = requireChunk(session, index);
 
         const { size } = await fs.promises.stat(filePath);
@@ -294,7 +295,8 @@ export async function deleteSession(sessionId: string) {
         // Once an upload is finished, its messages belong to the file, and a duplicate may still use them
         const chunks = status === "COMPLETED" ? [] : (plan as unknown as UploadPlan | null)?.chunks ?? [];
         const stored = chunks.filter((chunk) => chunk.telegramMessageId);
-        const folder = folderId ? await findFolder(folderId) : null;
+        // It may be in the trash
+        const folder = folderId ? await prisma.folder.findUnique({ where: { id: folderId } }) : null;
         if (stored.length && (folder || !folderId)) {
             const parts = stored.map((chunk) => ({ chunkIndex: chunk.index, size: chunk.size, telegramMessageId: chunk.telegramMessageId! }));
             const messageIds = await findOwnMessages({ name: fileName, size, telegramMessageId: 0, isChunked: true, folder, chunks: parts, createdAt });

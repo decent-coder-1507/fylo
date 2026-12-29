@@ -17,6 +17,7 @@ export async function findFiles(query: ListFilesQuery) {
     const tags = query.tags?.split(",").map((tag) => tag.trim()).filter(Boolean);
 
     const where: Prisma.FileWhereInput = {
+        deletedAt: null,
         folderId: query.folderId,
         projectName: same(query.projectName),
         projectVersion: query.projectVersion,

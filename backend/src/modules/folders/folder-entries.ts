@@ -48,7 +48,7 @@ export async function requireFolderOrNone(id: string) {
 /** A folder with its totals, without listing its files. */
 export async function describeFolder(id: string) {
     const folder = await requireFolderOrNone(id);
-    const { _count, _sum } = await prisma.file.aggregate({ where: { folderId: folder?.id ?? null }, _count: true, _sum: { size: true } });
+    const { _count, _sum } = await prisma.file.aggregate({ where: { folderId: folder?.id ?? null, deletedAt: null }, _count: true, _sum: { size: true } });
     return { ...(folder ?? { id: NO_FOLDER, name: "Not in a folder" }), fileCount: _count, bytes: _sum.size ?? 0 };
 }
 
@@ -65,7 +65,7 @@ export async function listFolderEntries(folderId: string, query: EntriesQuery) {
 
     const rest = Prisma.sql`substr(name, ${path.length + 1}::int)`;
     const inFolder = folder ? Prisma.sql`"folderId" = ${folder.id}` : Prisma.sql`"folderId" IS NULL`;
-    const below = Prisma.sql`${inFolder} AND starts_with(name, ${path})`;
+    const below = Prisma.sql`${inFolder} AND "deletedAt" IS NULL AND starts_with(name, ${path})`;
     const shown = query.search
         ? Prisma.sql`${below} AND ${rest} ILIKE ${`%${escapeLike(query.search)}%`}`
         : Prisma.sql`${below} AND position('/' in ${rest}) = 0`;

@@ -43,6 +43,7 @@ const rel = (m: string, r: any, inc: any) => {
 const match = (r: any, w: any = {}): boolean => Object.entries(w).every(([k, v]: any) => {
   if (v === undefined) return true;
   if (k === "chunks" && v.some) return db.fileChunk.some(c => c.fileId === r.id && match(c, v.some));
+  if (k === "file") return db.file.some(f => f.id === r.fileId && match(f, v));
   if (k === "OR") return v.some((x: any) => match(r, x));
   if (v && typeof v === "object" && !(v instanceof Date)) {
     if ("in" in v) return v.in.includes(r[k]);
@@ -52,7 +53,7 @@ const match = (r: any, w: any = {}): boolean => Object.entries(w).every(([k, v]:
     if ("has" in v) return (r[k] || []).includes(v.has);
     if ("not" in v) return r[k] !== v.not;
   }
-  return typeof v === "bigint" ? BigInt(r[k]) === v : r[k] === v;
+  return typeof v === "bigint" ? BigInt(r[k]) === v : (r[k] ?? null) === v;
 });
 const defaults: any = { file: { tags: [], isChunked: false, totalChunks: 0 }, filePreview: { attempts: 0, maxAttempts: 3 }, fileAiProcessing: { attempts: 0, maxAttempts: 3, suggestedTags: [] }, shareLink: { useCount: 0 }, uploadSession: { deduplicated: false } };
 const addRelated = (r: any, chunks: any, uploadSession?: any) => {
@@ -68,6 +69,7 @@ const set = (r: any, { chunks, ...d }: any) => {
 };
 const model = (m: string) => ({
   create: async ({ data: { chunks, uploadSession, ...data } }: any) => { const r = { id: randomUUID(), token: randomUUID(), createdAt: new Date(), updatedAt: new Date(), ...defaults[m], ...data }; db[m].push(r); addRelated(r, chunks, uploadSession); return { ...r }; },
+  createMany: async ({ data }: any) => { for (const row of data) await model(m).create({ data: row }); return { count: data.length }; },
   findUnique: async ({ where, include }: any) => rel(m, db[m].find(r => match(r, where)), include),
   findUniqueOrThrow: async ({ where }: any) => db[m].find(r => match(r, where)),
   findFirst: async ({ where, include }: any) => rel(m, db[m].find(r => match(r, where)), include),
@@ -94,6 +96,8 @@ const fakePrisma: any = new Proxy({}, { get: (_, k: string) => {
 export const tg = new Map<string, Map<number, Buffer>>();
 /** Messages Telegram holds as re-encoded photos. */
 export const photos = new Set<Buffer>();
+/** The name and text each document was sent with. */
+const labels = new Map<Buffer, { name: string; caption?: string }>();
 const chan = (t: any) => t === "me" ? "me" : String(t.channelId ?? t); const box = (c: string) => tg.get(c) ?? tg.set(c, new Map()).get(c)!;
 let nextChan = 1000;
 export async function install() {
@@ -105,12 +109,18 @@ export async function install() {
     if (asPhoto) data = Buffer.concat([Buffer.from("re-encoded"), data.subarray(0, data.length / 2)]);
     const b = box(chan(t)); const id = Math.max(0, ...b.keys()) + 1; b.set(id, data);
     if (asPhoto) photos.add(data);
+    labels.set(data, { name: o.file.name, caption: o.caption });
     return { id };
   };
-  client.getMessages = async (t: any, { ids }: any) => ids.map((id: number) => {
-    const buf = box(chan(t)).get(id);
-    return buf && { id, date: Math.floor(Date.now() / 1000), media: photos.has(buf) ? { photo: {} } : { document: { id: buf, size: BigInt(buf.length) } }, buf };
-  });
+  client.getMessages = async (t: any, { ids, search }: any) => {
+    const messages = box(chan(t));
+    if (search) ids = [...messages].filter(([, buf]) => labels.get(buf)?.caption?.includes(search)).map(([id]) => id).reverse();
+    return ids.map((id: number) => {
+      const buf = messages.get(id);
+      const document = buf && { id: buf, size: BigInt(buf.length), attributes: [{ fileName: labels.get(buf)?.name }] };
+      return buf && { id, date: Math.floor(Date.now() / 1000), media: photos.has(buf) ? { photo: {} } : { document }, buf };
+    });
+  };
   client.downloadMedia = async (m: any) => m.buf;
   // Files come in pieces, and the first piece is the slowest. Tests that replace downloadMedia see one call for each file.
   client.iterDownload = async function* ({ file, offset, requestSize }: any) {

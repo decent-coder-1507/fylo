@@ -29,7 +29,7 @@ export async function findSimilarFiles(
         SELECT e."fileId", (SELECT sum(a * b) FROM unnest(e."vector", ${normalize(query)}::real[]) AS pair(a, b))::float8 AS score
         FROM "FileEmbedding" e
         JOIN "File" f ON f."id" = e."fileId"
-        WHERE e."model" = ${embeddingKey}
+        WHERE e."model" = ${embeddingKey} AND f."deletedAt" IS NULL
           AND (${options.folderId ?? null}::text IS NULL OR f."folderId" = ${options.folderId ?? null})
           AND (${options.fileId ?? null}::text IS NULL OR f."id" = ${options.fileId ?? null})
         ORDER BY score DESC

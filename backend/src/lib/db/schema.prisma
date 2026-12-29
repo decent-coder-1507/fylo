@@ -16,6 +16,9 @@ model Folder {
 
   description String?
 
+  /// Set while the folder is in the trash
+  deletedAt DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -53,6 +56,11 @@ model File {
   uploaderName   String?
   uploaderEmail  String?
 
+  /// Set while the file is in the trash. Everything that lists, reads or shares files has to leave those out.
+  deletedAt         DateTime?
+  /// It went into the trash with its folder, and comes back with it
+  deletedWithFolder Boolean   @default(false)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -69,6 +77,25 @@ model File {
   @@index([folderId, checksum])
   @@index([folderId, telegramMessageId])
   @@index([projectName, createdAt])
+  @@index([deletedAt])
+}
+
+/// The copies of the index that this database put in Telegram. It never removes a copy that is not listed here.
+model IndexBackup {
+  id String @id @default(cuid())
+
+  telegramMessageId Int
+  fileName          String
+  size              Int
+  files             Int
+  folders           Int
+  encrypted         Boolean
+  /// The state of the vault that is in it, to see whether anything has changed since
+  revision          String
+
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
 }
 
 model ShareLink {

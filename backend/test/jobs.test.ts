@@ -8,7 +8,7 @@ const { newFolder, upload } = await import("./helpers.ts");
 const { aiConfig, AiRateLimitError, embeddingKey, findSimilarFiles, globalAiService, saveEmbedding } = await import("../src/modules/ai/index.ts");
 const { applyAiSetting, nextAiJob, nextEmbedding, nextPreview } = await import("../src/modules/jobs/worker.ts");
 const { JobLane } = await import("../src/modules/jobs/job-lane.ts");
-const { deleteFileService } = await import("../src/modules/files/files.service.ts");
+const { deleteFileForever } = await import("../src/modules/files/files.service.ts");
 const { searchFilesService } = await import("../src/modules/search/search.service.ts");
 const { globalProcessorRegistry } = await import("../src/modules/previews/processors/registry.ts");
 const { client } = await import("../src/lib/telegram/client.ts");
@@ -125,7 +125,7 @@ test("text files are summarised, and found by meaning", async () => {
     assert.equal(all.length, 3);
     assert.deepEqual((await findSimilarFiles(vectorFor("engine"), { fileId: trip.id })).map((m) => m.fileId), [trip.id]);
 
-    await deleteFileService(motor.id);
+    await deleteFileForever(motor.id, {});
     assert.equal(await prisma.fileEmbedding.count({ where: { fileId: motor.id } }), 0);
 });
 

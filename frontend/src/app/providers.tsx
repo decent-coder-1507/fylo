@@ -30,7 +30,9 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     <QueryClientProvider client={queryClient}>
       {children}
       <Toaster
-        position="bottom-left"
+        position="bottom-center"
+        // Above the navigation at the bottom of a phone
+        mobileOffset={{ bottom: "calc(4rem + env(safe-area-inset-bottom))" }}
         theme={isDark ? "dark" : "light"}
         gap={8}
         toastOptions={{

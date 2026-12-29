@@ -45,7 +45,8 @@ export function registerFileCommands(program: Command): void {
 
     program
         .command("rm <fileId...>")
-        .description("Delete files from the vault for good. \"fylo ls\" shows their IDs")
+        .description("Move files to the trash. \"fylo ls\" shows their IDs")
+        .option("--permanent", "Delete them for good instead, for example because they hold a secret")
         .option("--yes", "Delete without asking")
         .action(async (ids: string[], options: any) => {
             // Look up every file first, so a wrong ID stops this before anything is deleted
@@ -55,13 +56,14 @@ export function registerFileCommands(program: Command): void {
             }
             if (!options.yes) {
                 for (const file of files) logger.info(`  ${label(file)} (${formatBytes(file.size)}, ${formatTime(file.createdAt)})`);
-                if (!(await confirm(`Delete ${files.length} file(s) for good?`))) throw new Error("Nothing was deleted. Use --yes to delete without asking");
+                const question = options.permanent ? `Delete ${files.length} file(s) for good?` : `Move ${files.length} file(s) to the trash?`;
+                if (!(await confirm(question))) throw new Error("Nothing was deleted. Use --yes to delete without asking");
             }
 
             const result = { deleted: [] as { id: string; file: string }[], failed: [] as { id: string; file: string; error: string }[] };
             for (const file of files) {
                 try {
-                    await api.deleteFile(file.id);
+                    await api.deleteFile(file.id, { permanent: options.permanent });
                     result.deleted.push({ id: file.id, file: label(file) });
                 } catch (error: any) {
                     result.failed.push({ id: file.id, file: label(file), error: error.message });
@@ -69,7 +71,7 @@ export function registerFileCommands(program: Command): void {
                 }
             }
             logger.output(result, ({ deleted, failed }) => {
-                for (const { file } of deleted) console.log(`✔ Deleted ${file}`);
+                for (const { file } of deleted) console.log(options.permanent ? `✔ Deleted ${file} for good` : `✔ Moved ${file} to the trash`);
                 for (const { file, error } of failed) console.log(`Could not delete ${file}: ${error}`);
             });
         });

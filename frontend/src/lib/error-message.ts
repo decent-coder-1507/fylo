@@ -1,8 +1,14 @@
 /** The shape axios gives a failed request, without depending on axios. */
 interface RequestError {
-  response?: { status: number; data?: { error?: unknown } };
+  response?: { status: number; data?: { error?: unknown; code?: unknown } };
   code?: string;
   request?: unknown;
+}
+
+/** The server's own name for what went wrong, such as "WRONG_PASSWORD" */
+export function errorCode(error: unknown): unknown {
+  const { response, code } = (error ?? {}) as RequestError;
+  return response ? response.data?.code : code;
 }
 
 /** One sentence for people. The server writes its own, and this covers the cases in which it couldn't. */

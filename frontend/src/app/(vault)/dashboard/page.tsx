@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { RestoreDialog } from "@/components/backup/restore-dialog";
 import { FileList } from "@/components/files/file-list";
 import { FolderNameDialog } from "@/components/files/folder-dialogs";
 import { PageHeader } from "@/components/page-header";
@@ -9,14 +10,19 @@ import SignInForm from "@/components/telegram/sign-in-form";
 import { Button } from "@/components/ui/button";
 import { CopyLine } from "@/components/ui/copy-button";
 import { EmptyState, ErrorState, RowsSkeleton } from "@/components/ui/states";
-import { count, formatBytes } from "@/lib/format";
-import { useOverview, useStatus, useTelegramProblem } from "@/lib/queries";
+import { count, formatBytes, formatDate } from "@/lib/format";
+import { useBackupState, useFoundBackups, useOverview, useStatus, useTelegramProblem } from "@/lib/queries";
 
 export default function HomePage() {
   const { data: overview, error, refetch } = useOverview();
   const { data: status } = useStatus();
   const telegramProblem = useTelegramProblem();
   const [isNaming, setIsNaming] = useState(false);
+  const [isRestoring, setIsRestoring] = useState(false);
+  const isNew = overview?.totals.files === 0 && overview.totals.folders === 0;
+  // Empty, and it never saved a copy, but the account has one: most likely this server lost its database
+  const isUnused = useBackupState(isNew).data?.newest === null;
+  const { data: backups } = useFoundBackups(isNew && isUnused && status?.telegram.state === "connected");
 
   if (error && !overview) return <ErrorState title="Couldn't load your vault" error={error} onRetry={refetch} />;
   if (!overview) {
@@ -29,7 +35,6 @@ export default function HomePage() {
   }
 
   const { totals, recentFiles } = overview;
-  const isNew = totals.files === 0 && totals.folders === 0;
 
   // Nothing works before this, so a new vault begins here instead of in Settings
   if (isNew && telegramProblem) {
@@ -52,7 +57,21 @@ export default function HomePage() {
   return (
     <>
       <PageHeader title="Home" />
-      {isNew ? (
+      {isNew && isUnused && backups?.length ? (
+        <EmptyState
+          title="Restore your vault?"
+          action={
+            <>
+              <Button variant="primary" onClick={() => setIsRestoring(true)}>
+                Restore
+              </Button>
+              <Button onClick={() => setIsNaming(true)}>Start empty</Button>
+            </>
+          }
+        >
+          {`This vault is empty, but your Telegram account has a copy of a Fylo index with ${count(backups[0].files, "file")}, from ${formatDate(backups[0].createdAt)}.`}
+        </EmptyState>
+      ) : isNew ? (
         <EmptyState
           title="Your vault is empty"
           action={
@@ -85,6 +104,7 @@ export default function HomePage() {
         </>
       )}
       {isNaming && <FolderNameDialog onClose={() => setIsNaming(false)} />}
+      {isRestoring && <RestoreDialog onClose={() => setIsRestoring(false)} />}
     </>
   );
 }

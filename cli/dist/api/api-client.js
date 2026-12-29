@@ -25,9 +25,11 @@ const CONNECTION_PROBLEMS = {
 /** The server understood the request and refused it. */
 class ApiError extends Error {
     status;
-    constructor(status, message) {
+    code;
+    constructor(status, message, code) {
         super(message);
         this.status = status;
+        this.code = code;
     }
 }
 class ConnectionError extends Error {
@@ -42,7 +44,7 @@ async function readError(response) {
         return new ApiError(401, `${url("")} refused the access token. Run "fylo login", or check FYLO_TOKEN and FYLO_API_KEY`);
     }
     if (body?.error)
-        return new ApiError(response.status, body.error);
+        return new ApiError(response.status, body.error, body.code);
     if (response.status === 404)
         return notFylo(response);
     const message = `${response.url} answered with HTTP ${response.status}`;
@@ -107,7 +109,7 @@ class ApiClient {
     async slowRequest(endpoint, options) {
         const result = await this.request(endpoint, { method: "POST", ...options });
         if (result.error)
-            throw new Error(result.error);
+            throw Object.assign(new Error(result.error), { code: result.code });
         return result;
     }
     checkStatus(token) {
@@ -142,12 +144,27 @@ class ApiClient {
             read: (response) => pipeline(response.body ? Readable.fromWeb(response.body) : Readable.from([]), fs.createWriteStream(destination)),
         });
     }
-    /** Succeeds if the file is already gone, for example because the answer to an earlier try was lost. */
-    async deleteFile(fileId) {
-        await this.request(`/files/${id(fileId)}`, { method: "DELETE" }).catch((error) => {
+    /** Moves a file to the trash. Succeeds if it is already gone, for example because the answer to an earlier try was lost. */
+    async deleteFile(fileId, { permanent = false } = {}) {
+        await this.request(`/files/${id(fileId)}${permanent ? "?permanent=true" : ""}`, { method: "DELETE" }).catch((error) => {
             if (!(error instanceof ApiError && error.status === 404))
                 throw error;
         });
+    }
+    async listTrash() {
+        const { nextPage, ...trash } = await this.request("/trash?limit=200");
+        for (let page = nextPage; page;) {
+            const more = await this.request(`/trash?limit=200&page=${page}`);
+            trash.files.push(...more.files);
+            page = more.nextPage;
+        }
+        return trash;
+    }
+    restoreFromTrash(selection) {
+        return this.slowRequest("/trash/restore", { json: selection, repeatable: false });
+    }
+    emptyTrash() {
+        return this.slowRequest("/trash", { method: "DELETE", repeatable: false });
     }
     checkFiles(ids, deep = false) {
         return this.slowRequest("/files/check", { json: { ids, deep } });
@@ -160,6 +177,16 @@ class ApiClient {
     }
     importIndex(index) {
         return this.slowRequest("/index", { body: index, headers: { "Content-Type": "application/json" }, repeatable: false });
+    }
+    /** Saves a copy of the index in Telegram now. */
+    backUpIndex() {
+        return this.slowRequest("/index/backup", { repeatable: false });
+    }
+    listIndexBackups() {
+        return this.request("/index/backups");
+    }
+    restoreIndexBackup(backupId, password) {
+        return this.slowRequest(`/index/backups/${backupId}/restore`, { json: { password }, repeatable: false });
     }
     createSession(details) {
         return this.request("/uploads/sessions", { method: "POST", json: details });

@@ -75,3 +75,6 @@ export class JobLane {
 export const previewLane = new JobLane("Previews");
 export const aiLane = new JobLane("AI");
 export const embeddingLane = new JobLane("Search vectors");
+/** Files leave the trash days after they went in, so looking for them four times a day is enough. */
+export const trashLane = new JobLane("Trash", 6 * 60 * 60_000);
+export const backupLane = new JobLane("Index backup", 5 * 60_000);

@@ -110,6 +110,48 @@ test("ls, search and rm find and delete files by ID", async () => {
     assert.deepEqual(vault.names(), ["todo.txt"]);
 });
 
+test("what rm deletes can be restored from the trash, unless it is deleted for good", async () => {
+    const files = await Promise.all(["a.txt", "b.txt", "secret.txt"].map((name) => vault.store(null, name, name)));
+    const [a, b, secret] = files.map((file) => file.id);
+    assert.match((await vault.runPlain(["rm", a, b, "--yes"])).stdout, /Moved a\.txt to the trash/);
+    await vault.run("rm", secret, "--permanent", "--yes");
+    assert.deepEqual((await vault.run("trash")).result.files.map((file: any) => file.path), ["a.txt", "b.txt"]);
+
+    assert.match((await vault.run("trash", "restore", a, secret)).result.error, new RegExp(`Nothing was restored.*${secret}`));
+    assert.deepEqual(vault.names(), []);
+    assert.equal((await vault.run("trash", "restore", a)).code, 0);
+    assert.deepEqual(vault.names(), ["a.txt"]);
+
+    // Someone else empties the trash after the list was read
+    vault.beforeRestore = () => { vault.trash = []; };
+    const late = await vault.runPlain(["trash", "restore", b]);
+    assert.deepEqual([late.code, /no longer in the trash/.test(late.stdout)], [1, true]);
+    vault.trash = [{ ...vault.files[0], id: b }];
+
+    assert.equal((await vault.run("trash", "empty")).code, 1, "it asks first");
+    assert.equal(vault.trash.length, 1);
+    assert.deepEqual((await vault.run("trash", "empty", "--yes")).result, { deleted: 1, failed: 0 });
+    assert.match((await vault.runPlain(["trash"])).stdout, /The trash is empty/);
+});
+
+test("the index is restored from the newest copy in Telegram, or from a chosen one", async () => {
+    assert.match((await vault.run("index", "restore")).result.error, /no backups/);
+    vault.backups = [
+        // Made by the new, almost empty database, before anyone restored the lost one
+        { id: 9, createdAt: "2026-12-30T10:00:00Z", files: 1, size: 100, encrypted: false, fromThisDatabase: true },
+        { id: 7, createdAt: "2026-12-29T10:00:00Z", files: 70, size: 900, encrypted: true, fromThisDatabase: false, password: "open sesame" },
+        { id: 5, createdAt: "2026-12-28T10:00:00Z", files: 50, size: 800, encrypted: false, fromThisDatabase: false },
+    ];
+    assert.deepEqual((await vault.run("index", "backups")).result.map((backup: any) => backup.id), [9, 7, 5]);
+    assert.equal((await vault.run("index", "restore", "--id", "5")).result.added.files, 50);
+    assert.match((await vault.runPlain(["index", "restore", "--id", "5"])).stdout, /2 of the added file\(s\) are no longer in Telegram/);
+    assert.match((await vault.run("index", "restore", "--id", "6")).result.error, /no backup 6/);
+    const restore = (password: string) => vault.runPlain(["--json", "index", "restore"], { input: `${password}\n` });
+    assert.equal(JSON.parse((await restore("open sesame")).stdout).added.files, 70);
+    assert.equal((await restore("wrong")).code, 1);
+    assert.equal((await vault.run("index", "backup")).result.encrypted, false);
+});
+
 test("share creates, lists and turns off links", async () => {
     const file = await vault.store(vault.folder("Public"), "a.txt", "a");
     const { result: link } = await vault.run("share", "create", file.id, "--hours", "24", "--max-uses", "2");

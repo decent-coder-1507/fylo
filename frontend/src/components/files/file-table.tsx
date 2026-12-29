@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Download, ExternalLink, Folder, Link2, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import type { FileDialog } from "@/components/files/file-dialogs";
 import { FileIcon } from "@/components/files/file-icon";
+import { Checkbox } from "@/components/ui/checkbox";
 import { FileName } from "@/components/ui/file-name";
 import { Menu, MenuItem } from "@/components/ui/menu";
 import type { FileSummary, SortDirection, SortKey, Subfolder } from "@/lib/api";
@@ -42,6 +43,7 @@ interface FileTableProps {
   onSelect: (selected: Map<string, FileSummary>) => void;
   onAction: (dialog: FileDialog) => void;
   onDownload: (files: FileSummary[]) => void;
+  onDelete: (files: FileSummary[]) => void;
 }
 
 /**
@@ -49,12 +51,13 @@ interface FileTableProps {
  * The list is one Tab stop, and arrow keys move between its rows.
  */
 export function FileTable(props: FileTableProps) {
-  const { label, folders, files, folderHref, parentHref, showDirectories, isPartial, onEndVisible, sort, onSort, selected, onSelect, onAction, onDownload } = props;
+  const { label, folders, files, folderHref, parentHref, showDirectories, isPartial, onEndVisible, sort, onSort, selected, onSelect, onAction, onDownload, onDelete } = props;
   const router = useRouter();
   const body = useRef<HTMLDivElement>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const anchor = useRef(0);
   const shouldFocus = useRef(false);
+  const hasDeleted = useRef(false);
 
   const rows: Row[] = [
     ...folders.map((folder): Row => ({ kind: "folder", folder, href: folderHref(folder.path) })),
@@ -64,6 +67,7 @@ export function FileTable(props: FileTableProps) {
   const { start, end } = useVisibleRows(body, rows.length, rowHeight);
   // After files were deleted, the same position is the next file
   const active = Math.min(activeIndex, rows.length - 1);
+  const activeHref = rows[active]?.href;
 
   useEffect(() => {
     if (end >= rows.length - 20) onEndVisible();
@@ -74,6 +78,20 @@ export function FileTable(props: FileTableProps) {
     shouldFocus.current = false;
     body.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.focus({ preventScroll: true });
   }, [active]);
+
+  // The focus was on a row that is gone now, so it moves to the one that took its place
+  useEffect(() => {
+    if (!hasDeleted.current) return;
+    hasDeleted.current = false;
+    if (document.activeElement === document.body) {
+      body.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.focus({ preventScroll: true });
+    }
+  }, [active, activeHref]);
+
+  const handleDelete = (chosen: FileSummary[]) => {
+    hasDeleted.current = true;
+    onDelete(chosen);
+  };
 
   const moveTo = (index: number) => {
     const top = body.current!.getBoundingClientRect().top + index * rowHeight;
@@ -137,7 +155,7 @@ export function FileTable(props: FileTableProps) {
     } else if (row.kind === "file" && event.key === "F2") {
       onAction({ kind: "rename", file: row.file });
     } else if (row.kind === "file" && event.key === "Delete") {
-      onAction({ kind: "delete", files: selected.has(row.file.id) ? [...selected.values()] : [row.file] });
+      handleDelete(selected.has(row.file.id) ? [...selected.values()] : [row.file]);
     } else {
       return;
     }
@@ -252,7 +270,7 @@ export function FileTable(props: FileTableProps) {
                       <MenuItem icon={<Pencil aria-hidden />} onSelect={() => onAction({ kind: "rename", file: row.file })}>
                         Rename or move
                       </MenuItem>
-                      <MenuItem icon={<Trash2 aria-hidden />} danger onSelect={() => onAction({ kind: "delete", files: [row.file] })}>
+                      <MenuItem icon={<Trash2 aria-hidden />} danger onSelect={() => handleDelete([row.file])}>
                         Delete
                       </MenuItem>
                     </Menu>
@@ -293,25 +311,3 @@ const FolderCells = ({ folder, href, tabIndex }: { folder: Subfolder; href: stri
     <div role="gridcell" />
   </>
 );
-
-interface CheckboxProps extends Omit<React.ComponentProps<"input">, "type"> {
-  label: string;
-  indeterminate?: boolean;
-}
-
-/** The label around it makes the whole cell clickable, which is large enough for a finger. */
-function Checkbox({ label, indeterminate = false, ...props }: CheckboxProps) {
-  return (
-    <label className="flex size-10 cursor-pointer items-center justify-center max-wide:size-11">
-      <input
-        type="checkbox"
-        aria-label={label}
-        {...props}
-        ref={(input) => {
-          if (input) input.indeterminate = indeterminate;
-        }}
-        className="size-4 cursor-pointer accent-accent"
-      />
-    </label>
-  );
-}

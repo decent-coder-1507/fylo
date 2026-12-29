@@ -173,12 +173,66 @@ export interface SharedFile {
   downloadUrl: string;
 }
 
+/** What was deleted, and is kept for a while */
+export interface Trash {
+  days: number;
+  folders: { id: string; name: string; deletedAt: string; fileCount: number; bytes: number }[];
+  files: (FileSummary & { deletedAt: string })[];
+  nextPage: number | null;
+}
+
+export interface TrashSelection {
+  files: string[];
+  folders: string[];
+}
+
+export interface DeleteResult {
+  deleted: number;
+  failed: number;
+  /** Why the last of the failed ones could not be deleted */
+  reason?: string;
+}
+
+/** What the server knows about its own copies of the index in Telegram */
+export interface BackupState {
+  newest: { createdAt: string; files: number; folders: number; size: number; encrypted: boolean } | null;
+  willEncrypt: boolean;
+  /** Why the last try failed */
+  problem: string | null;
+}
+
+export interface IndexBackup {
+  id: number;
+  createdAt: string;
+  files: number;
+  size: number;
+  encrypted: boolean;
+  /** Made by the database that is in use now, so it has nothing that is missing from it */
+  fromThisDatabase: boolean;
+}
+
+export interface ImportResult {
+  added: { folders: number; files: number };
+  skipped: { folders: number; files: number };
+  /** How many of the added files are not in Telegram. Null if there were too many to check */
+  missing: number | null;
+}
+
+/** With its old name, if another one has that by now */
+export interface Restored {
+  id: string;
+  name: string;
+  oldName?: string;
+}
+
 const data = async <T>(request: Promise<{ data: T }>) => (await request).data;
 
 /** Requests that can take minutes are answered with status 200 before the result is known, so a late failure is in the body. */
 async function lateData<T extends object>(request: Promise<{ data: T | { error: string } }>): Promise<T> {
   const answer = await data(request);
-  if ("error" in answer && typeof answer.error === "string") throw new Error(answer.error);
+  if ("error" in answer && typeof answer.error === "string") {
+    throw Object.assign(new Error(answer.error), { code: "code" in answer ? answer.code : undefined });
+  }
   return answer as T;
 }
 
@@ -189,7 +243,6 @@ export const getFolders = () => data<FolderSummary[]>(api.get("/folders"));
 export const getFolder = (id: string) => data<FolderDetails>(api.get(`/folders/${id}`, { params: { files: false } }));
 export const createFolder = (name: string) => data<FolderSummary>(api.post("/folders", { name }));
 export const renameFolder = (id: string, name: string) => data<FolderSummary>(api.patch(`/folders/${id}`, { name }));
-export const deleteFolder = (id: string) => data(api.delete(`/folders/${id}`));
 
 export interface EntryQuery {
   path: string;
@@ -218,7 +271,6 @@ export async function checkFile(id: string) {
   if (!result) throw new Error("This file doesn't exist any more.");
   return result;
 }
-export const deleteFile = (id: string) => data(api.delete(`/files/${id}`));
 
 /** An address that works without the access token for a few minutes, so the browser can fetch the file itself. */
 export async function getDownloadUrl(fileId: string, inline = false): Promise<string> {
@@ -244,9 +296,48 @@ export const getImage = (id: string, kind: "thumbnail" | "content") =>
 export const retryAi = (id: string) => data(api.post(`/ai/files/${id}/retry`));
 export const ask = (query: string, fileId: string) => data<Answer>(api.post("/chat", { query, fileId }));
 
+const MAX_IDS = 1000;
+
+/** The server takes a limited number of IDs at once. */
+function* inParts({ files, folders }: TrashSelection): Generator<TrashSelection> {
+  for (let start = 0; start < Math.max(files.length, folders.length); start += MAX_IDS) {
+    yield { files: files.slice(start, start + MAX_IDS), folders: folders.slice(start, start + MAX_IDS) };
+  }
+}
+
+export const getTrash = (page: number) => data<Trash>(api.get("/trash", { params: { page, limit: 100 } }));
+export async function moveToTrash({ files, folders }: TrashSelection) {
+  for (const id of folders) await api.delete(`/folders/${id}`);
+  for (const part of inParts({ files, folders: [] })) await api.post("/trash", { files: part.files });
+}
+export async function restoreFromTrash(selection: TrashSelection) {
+  const restored: Restored[] = [];
+  for (const part of inParts(selection)) {
+    const { files, folders } = await lateData<{ files: Restored[]; folders: Restored[] }>(api.post("/trash/restore", part));
+    restored.push(...folders, ...files);
+  }
+  return restored;
+}
+export async function deleteFromTrash(selection: TrashSelection) {
+  const total: DeleteResult = { deleted: 0, failed: 0 };
+  for (const part of inParts(selection)) {
+    const { deleted, failed, reason } = await lateData<DeleteResult>(api.post("/trash/delete", part));
+    total.deleted += deleted;
+    total.failed += failed;
+    total.reason = reason ?? total.reason;
+  }
+  return total;
+}
+export const emptyTrash = () => lateData<DeleteResult>(api.delete("/trash"));
+
 export const exportIndex = () => data<Blob>(api.get("/index", { responseType: "blob" }));
 export const importIndex = (index: unknown) =>
-  lateData<{ added: { folders: number; files: number }; skipped: { folders: number; files: number } }>(api.post("/index", index));
+  lateData<ImportResult>(api.post("/index", index));
+export const getBackupState = () => data<BackupState>(api.get("/index/backup"));
+export const backUpIndex = () => lateData<BackupState>(api.post("/index/backup"));
+export const findBackups = () => data<IndexBackup[]>(api.get("/index/backups"));
+export const restoreBackup = (id: number, password?: string) =>
+  lateData<ImportResult>(api.post(`/index/backups/${id}/restore`, { password }));
 
 export const getShareLinks = (fileId?: string) => data<ShareLink[]>(api.get("/share", { params: { fileId } }));
 export const createShareLink = (link: { fileId: string; expiresInHours: number; maxUses?: number }) =>

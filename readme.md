@@ -13,7 +13,7 @@ It runs as one server with one PostgreSQL database.
 
 - Telegram makes no promise to keep your files, and can restrict accounts that upload too fast. Keep another copy of anything you can't afford to lose.
 - Files are not end-to-end encrypted. Encrypt secrets before you store them.
-- The database is the only record of which Telegram message holds which file. [Back up the index](#7-backing-up-the-index).
+- The database is the only record of which Telegram message holds which file. Fylo saves a copy of that index in your Telegram account by itself. [More about the backup](#8-backing-up-the-index).
 - Files can be up to 2 GB.
 
 Fylo uses the Telegram API. It is not made or endorsed by Telegram.
@@ -121,13 +121,13 @@ fylo upload release.zip --project my-app --version 1.0.0 --env production --tags
 ```
 
 ### 4. Directory Synchronization
-Upload the new and changed files of a folder. With `--delete`, files that are gone locally are also deleted from the vault:
+Upload the new and changed files of a folder. With `--delete`, files that are gone locally go to the trash of the vault:
 ```bash
 fylo sync ./dist --name app-builds --delete --yes
 ```
 * `--dry-run` shows what would happen without changing anything.
 * `--delete` needs `--name` or `--folder`. It deletes nothing if the local folder is empty or a file could not be uploaded. `--max-delete 20` also stops when more files than that would go.
-* `--keep-versions` keeps the earlier copy of every changed file. Without it, the new copy replaces the old one.
+* `--keep-versions` keeps the earlier copy of every changed file. Without it, the new copy replaces the old one, which goes to the trash.
 * `.git`, `node_modules`, `.env` and `.env.*` are never uploaded. Add your own rules with `--exclude` or in a `.fyloignore` file, written like a `.gitignore`. A rule such as `!.env.example` brings a file back.
 * Links are not followed.
 
@@ -140,8 +140,12 @@ fylo search invoice march       # By name, project, version or tag, and by meani
 fylo share create <file-id> --hours 24 --max-uses 3
 fylo share list
 fylo share off <link-id>        # The link stops working
-fylo rm <file-id>               # Deletes the file from Telegram for good
+fylo rm <file-id>               # Moves the file to the trash
+fylo trash                      # What is in the trash
+fylo trash restore <id>         # Takes a file or a folder back out
+fylo trash empty                # Deletes all of it from Telegram for good
 ```
+What you delete stays in the trash for 30 days, and is then deleted from Telegram for good. Set `TRASH_DAYS` in `backend/.env` for another number of days. `fylo rm --permanent` skips the trash, for example for a file with a secret in it. Share links stop working while a file is in the trash.
 
 ### 6. Restoring
 Every file is checked against its checksum before it is put in place. Local files that differ are kept unless you add `--overwrite`.
@@ -163,12 +167,19 @@ Run `fylo doctor --deep --fix` once after upgrading from a version before Decemb
 Images that were re-encoded cannot be recovered from Telegram. If you still have the originals, `fylo sync <dir> --name <folder> --verify` uploads them again.
 
 ### 8. Backing Up the Index
-The database is the only record of which Telegram messages hold which files. Save a copy regularly, somewhere other than the server:
+The database is the only record of which Telegram messages hold which files. After changes, at most once an hour, the server saves a copy of this index in the Saved Messages of your Telegram account. It keeps the newest copy of each of the last 7 days that had one.
+
+If you lose the database, set up a new server, sign in with the same Telegram account, and choose **Restore** on the home page. Or use the command line:
 ```bash
-fylo index export fylo-index.json
-fylo index import fylo-index.json   # Rebuild a lost database, then run: fylo doctor
+fylo index backups                  # The copies in Telegram
+fylo index restore                  # Rebuild a lost database from its newest copy, then run: fylo doctor
+fylo index backup                   # Save a copy now
+fylo index export fylo-index.json   # Save a copy as a file, to keep somewhere else too
+fylo index import fylo-index.json
 ```
-The index lists every file name, so keep it private. It contains no file contents and no share links. It works only with the Telegram account that stored the files.
+The index lists every file name, but contains no file contents and no share links. It works only with the Telegram account that stored the files.
+
+The copies in Telegram are readable for anyone who can open your Telegram account, like the files themselves. To encrypt them, set `BACKUP_PASSWORD` in `backend/.env`. Keep that password somewhere other than the server: without it, nobody can use the copies.
 
 ---
 
