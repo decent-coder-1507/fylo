@@ -43,6 +43,7 @@ const rel = (m: string, r: any, inc: any) => {
 const match = (r: any, w: any = {}): boolean => Object.entries(w).every(([k, v]: any) => {
   if (v === undefined) return true;
   if (k === "chunks" && v.some) return db.fileChunk.some(c => c.fileId === r.id && match(c, v.some));
+  if (k === "file") return db.file.some(f => f.id === r.fileId && match(f, v));
   if (k === "OR") return v.some((x: any) => match(r, x));
   if (v && typeof v === "object" && !(v instanceof Date)) {
     if ("in" in v) return v.in.includes(r[k]);
@@ -68,6 +69,7 @@ const set = (r: any, { chunks, ...d }: any) => {
 };
 const model = (m: string) => ({
   create: async ({ data: { chunks, uploadSession, ...data } }: any) => { const r = { id: randomUUID(), token: randomUUID(), createdAt: new Date(), updatedAt: new Date(), ...defaults[m], ...data }; db[m].push(r); addRelated(r, chunks, uploadSession); return { ...r }; },
+  createMany: async ({ data }: any) => { for (const row of data) await model(m).create({ data: row }); return { count: data.length }; },
   findUnique: async ({ where, include }: any) => rel(m, db[m].find(r => match(r, where)), include),
   findUniqueOrThrow: async ({ where }: any) => db[m].find(r => match(r, where)),
   findFirst: async ({ where, include }: any) => rel(m, db[m].find(r => match(r, where)), include),
