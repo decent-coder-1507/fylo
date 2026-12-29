@@ -118,12 +118,16 @@ export async function describeBackups() {
 export async function findBackups() {
     const messages: any[] = await withStallLimit(() =>
         client.getMessages("me", { search: TAG, filter: new Api.InputMessagesFilterDocument(), limit: MAX_FOUND }));
+    const own = await prisma.indexBackup.findMany({ where: { telegramMessageId: { in: messages.map(({ id }) => id) } } });
+    const ownIds = new Set(own.map(({ telegramMessageId }) => telegramMessageId));
     return messages.flatMap((message) => {
         const [, files, encryption] = NAME.exec(fileNameOf(message) ?? "") ?? [];
         if (!files) return [];
         return [{
             id: message.id as number, createdAt: new Date(message.date * 1000), files: Number(files),
             size: Number(message.media.document.size), encrypted: Boolean(encryption),
+            // Such a copy has nothing that is missing here, unless it was deleted for good
+            fromThisDatabase: ownIds.has(message.id),
         }];
     });
 }

@@ -1,9 +1,11 @@
+import path from "path";
 import { Prisma } from "@prisma/client";
 import { env } from "../../config/env";
 import prisma from "../../lib/db/prisma";
 import { HttpError } from "../../lib/http-error";
-import { withFolderLock, withLock } from "../../lib/lock";
+import { withFolderLock, withFolderNameLock, withLock } from "../../lib/lock";
 import { isTelegramReady } from "../../lib/telegram/auth";
+import { renameTelegramFolderChannel } from "../../lib/telegram/channels";
 import { deleteFileForever } from "../files/files.service";
 import { summarize, summaryFields } from "../files/file-summary";
 import { deleteFolderForever } from "../folders/folders.service";
@@ -66,14 +68,16 @@ export async function listTrash(page = 1, limit = 100) {
     };
 }
 
-/** "app/report.pdf" becomes "app/report (2).pdf" if there is another file with its name by now. */
-function freeName(name: string, taken: Set<string>): string {
-    const dot = name.lastIndexOf(".");
-    const cut = dot > name.lastIndexOf("/") + 1 ? dot : name.length;
+/** Adds a number before the extension if the name is taken. */
+function freeName(name: string, extension: string, isTaken: (name: string) => boolean): string {
     let candidate = name;
-    for (let number = 2; taken.has(candidate); number++) candidate = `${name.slice(0, cut)} (${number})${name.slice(cut)}`;
+    for (let number = 2; isTaken(candidate); number++) candidate = `${name.slice(0, name.length - extension.length)} (${number})${extension}`;
     return candidate;
 }
+
+/** What was restored, with its old name if that was taken by now. */
+const restoredAs = (id: string, name: string, oldName: string) => ({ id, name, ...(name !== oldName && { oldName }) });
+type Restored = { id: string; name: string; oldName?: string };
 
 /** Restores files of one folder. Most keep their name, and those are restored in one step. */
 const restoreFiles = (folderId: string | null, ids: string[]) => withFolderLock(folderId, async () => {
@@ -84,10 +88,10 @@ const restoreFiles = (folderId: string | null, ids: string[]) => withFolderLock(
 
     const live = await prisma.file.findMany({ where: { folderId, deletedAt: null }, select: { name: true } });
     const taken = new Set(live.map(({ name }) => name));
-    const restored = files.map(({ id, name: oldName }) => {
-        const name = freeName(oldName, taken);
+    const restored = files.map(({ id, name: oldName }): Restored => {
+        const name = freeName(oldName, path.posix.extname(oldName), (candidate) => taken.has(candidate));
         taken.add(name);
-        return { id, name, ...(name !== oldName && { oldName }) };
+        return restoredAs(id, name, oldName);
     });
     const data = { deletedAt: null, deletedWithFolder: false };
     const [renamed, same] = [restored.filter(({ oldName }) => oldName), restored.filter(({ oldName }) => !oldName)];
@@ -98,18 +102,34 @@ const restoreFiles = (folderId: string | null, ids: string[]) => withFolderLock(
     return restored;
 });
 
-const restoreFolder = (id: string) => withFolderLock(id, async () => {
-    const [{ count }] = await prisma.$transaction([
-        prisma.folder.updateMany({ where: { id, ...inTrash }, data: { deletedAt: null } }),
-        prisma.file.updateMany({ where: { folderId: id, deletedWithFolder: true }, data: { deletedAt: null, deletedWithFolder: false } }),
-    ]);
-    return count > 0;
-});
+/** Restores a folder with the files that went into the trash with it. */
+async function restoreFolder({ id, name: oldName }: { id: string; name: string }): Promise<Restored | null> {
+    // Uploads that name their folder need one name for one folder, so another one may not get this name meanwhile
+    return withFolderNameLock(oldName, () => withFolderLock(id, async () => {
+        const live = await prisma.folder.findMany({ where: { deletedAt: null }, select: { name: true } });
+        const taken = new Set(live.map(({ name }) => name.toLowerCase()));
+        const name = freeName(oldName, "", (candidate) => taken.has(candidate.toLowerCase()));
+        const [[folder]] = await prisma.$transaction([
+            prisma.folder.updateManyAndReturn({ where: { id, ...inTrash }, data: { deletedAt: null, name } }),
+            prisma.file.updateMany({ where: { folderId: id, deletedWithFolder: true }, data: { deletedAt: null, deletedWithFolder: false } }),
+        ]);
+        if (!folder) return null;
+
+        if (name !== oldName) {
+            await renameTelegramFolderChannel(folder.telegramId.toString(), folder.accessHash ?? undefined, name)
+                .catch((error) => console.error(`⚠️ The channel of the folder "${name}" keeps its old name in Telegram:`, error));
+        }
+        return restoredAs(id, name, oldName);
+    }));
+}
 
 /** Takes files and folders out of the trash. What is no longer in it is left out of the answer. */
 export async function restore({ files, folders }: TrashSelection) {
-    const restored = { folders: [] as string[], files: [] as { id: string; name: string; oldName?: string }[] };
-    for (const id of folders) if (await restoreFolder(id)) restored.folders.push(id);
+    const restored = { folders: [] as Restored[], files: [] as Restored[] };
+    for (const folder of await prisma.folder.findMany({ where: { id: { in: folders }, ...inTrash }, select: { id: true, name: true } })) {
+        const result = await restoreFolder(folder);
+        if (result) restored.folders.push(result);
+    }
     const chosen = await prisma.file.findMany({ where: { id: { in: files }, ...inTrash }, select: { id: true, folderId: true } });
     for (const folderId of new Set(chosen.map((file) => file.folderId))) {
         const ids = chosen.filter((file) => file.folderId === folderId).map(({ id }) => id);

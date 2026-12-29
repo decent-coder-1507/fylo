@@ -13,7 +13,7 @@ import {
     ChannelGoneError, fetchMessages, findProblem, readStoredFile, storedParts, StoredFileError, withStorage,
 } from "../../lib/telegram/stored-file";
 import { scheduleAiProcessing } from "../ai-processing/ai-processing.service";
-import { createPreviewJob, deletePreviewAssets } from "../previews/previews.service";
+import { createPreviewJob, deleteUnusedImages, findPreviewImages } from "../previews/previews.service";
 import { blake3File } from "../uploads/checksums";
 import { StoredLocation, storeFile } from "../uploads/store-file";
 import { deleteUnsharedMessages } from "./files.service";
@@ -121,7 +121,7 @@ export async function checkFiles(ids: string[], deep = false): Promise<FileCheck
 /** Points a record at new messages, and makes its preview and AI summary again from the new content. */
 async function pointAt(file: LoadedFile, stored: StoredLocation, changes: object = {}, plan?: object) {
     const { chunks, ...location } = stored;
-    await deletePreviewAssets(file.id);
+    const images = await findPreviewImages({ id: file.id });
     await prisma.$transaction([
         prisma.fileChunk.deleteMany({ where: { fileId: file.id } }),
         prisma.file.update({ where: { id: file.id }, data: { ...location, ...changes, chunks: { create: chunks } } }),
@@ -130,6 +130,7 @@ async function pointAt(file: LoadedFile, stored: StoredLocation, changes: object
         prisma.fileAiProcessing.deleteMany({ where: { fileId: file.id } }),
         prisma.fileEmbedding.deleteMany({ where: { fileId: file.id } }),
     ]);
+    await deleteUnusedImages(images);
     await createPreviewJob(file.id).catch((error) => console.error("⚠️ Failed to schedule a preview after repair:", error));
     scheduleAiProcessing(file.id);
 }

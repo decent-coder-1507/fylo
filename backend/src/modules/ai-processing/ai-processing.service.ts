@@ -57,7 +57,7 @@ const sameContent = (file: { id: string; checksum: string | null; size: number |
 
 /** Saves what a file is about, so that search and chat can find it by meaning. */
 export async function embedFile(fileId: string): Promise<void> {
-    const file = await prisma.file.findUnique({ where: { id: fileId }, include: { aiProcessing: true } });
+    const file = await prisma.file.findUnique({ where: { id: fileId, deletedAt: null }, include: { aiProcessing: true } });
     if (!file) return;
 
     const text = file.aiProcessing?.extractedText;
@@ -152,6 +152,14 @@ export async function processAiProcessingJob(fileId: string): Promise<void> {
         if ("reason" in content) {
             // Asked about a name alone, a model makes the content up
             await finish({ status: AiProcessingStatus.SKIPPED, extractionMetadata: { reason: content.reason } });
+            return;
+        }
+
+        // Reading can take minutes. If the file was deleted meanwhile, its text goes nowhere and the job waits for a restore.
+        if (!(await prisma.file.findUnique({ where: { id: fileId, deletedAt: null } }))) {
+            await prisma.fileAiProcessing.updateMany({
+                where: { fileId }, data: { status: AiProcessingStatus.PENDING, startedAt: null, attempts: { decrement: 1 } },
+            });
             return;
         }
 

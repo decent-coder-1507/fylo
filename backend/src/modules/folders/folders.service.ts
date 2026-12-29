@@ -1,10 +1,10 @@
 import { Prisma } from "@prisma/client";
 import prisma from "../../lib/db/prisma";
 import { HttpError } from "../../lib/http-error";
-import { withFolderLock, withLock } from "../../lib/lock";
+import { withFolderLock, withFolderNameLock } from "../../lib/lock";
 import { createTelegramFolderChannel, deleteTelegramFolderChannel, renameTelegramFolderChannel } from "../../lib/telegram/channels";
 import { isChannelGone } from "../../lib/telegram/stored-file";
-import { deletePreviewAssets } from "../previews/previews.service";
+import { deleteUnusedImages, findPreviewImages } from "../previews/previews.service";
 import { findFolder } from "./folders.repository";
 
 const MAX_NAME_LENGTH = 128; // Telegram's limit for a channel title
@@ -22,7 +22,7 @@ function requireName(name: unknown): string {
  */
 export async function findOrCreateFolderService(name: unknown) {
     const title = requireName(name);
-    return withLock(`folder-name:${title.toLowerCase()}`, async () => {
+    return withFolderNameLock(title, async () => {
         const matches = await prisma.folder.findMany({ where: { name: { equals: title, mode: "insensitive" }, deletedAt: null }, take: 2 });
         if (matches.length > 1) throw new HttpError(409, `Several folders are called "${title}". Use the folder's ID instead.`, "NAME_NOT_UNIQUE");
         return matches.length ? { folder: matches[0], created: false } : { folder: await createFolderService(title), created: true };
@@ -49,17 +49,17 @@ export async function deleteFolderForever(id: string, state: Pick<Prisma.FolderW
     return withFolderLock(id, async () => {
         const folder = await prisma.folder.findFirst({ where: { id, ...state } });
         if (!folder) return false;
+        const images = await findPreviewImages({ folderId: id });
         await deleteTelegramFolderChannel(folder.telegramId.toString(), folder.accessHash ?? undefined).catch((error) => {
             if (!isChannelGone(error)) throw error;
         });
 
-        const files = await prisma.file.findMany({ where: { folderId: folder.id }, select: { id: true } });
-        for (const file of files) await deletePreviewAssets(file.id);
-
+        // The records go right after the channel, so that a folder whose files are gone can't be restored
         await prisma.$transaction([
             prisma.file.deleteMany({ where: { folderId: folder.id } }),
             prisma.folder.delete({ where: { id: folder.id } }),
         ]);
+        await deleteUnusedImages(images);
         return true;
     });
 }

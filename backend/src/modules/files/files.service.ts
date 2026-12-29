@@ -6,7 +6,7 @@ import { client } from "../../lib/telegram/client";
 import { withStallLimit, withTelegramRetries } from "../../lib/telegram/requests";
 import { ChannelGoneError, findOwnMessages, storedParts, StoredFile, telegramPeer, withStorage } from "../../lib/telegram/stored-file";
 import { findFolder } from "../folders/folders.repository";
-import { deletePreviewAssets } from "../previews/previews.service";
+import { deleteUnusedImages, findPreviewImages } from "../previews/previews.service";
 import { requireValidPath } from "./file-name";
 import { summarize, summaryFields } from "./file-summary";
 import { findFiles } from "./files.repository";
@@ -72,8 +72,10 @@ export const deleteFileForever = async (id: string, state: Pick<Prisma.FileWhere
         if (!file) return false;
         // Nothing is left to remove from a channel that is gone
         await deleteUnsharedMessages(file).catch((error) => { if (!(error instanceof ChannelGoneError)) throw error; });
-        await deletePreviewAssets(id);
+        // The record goes right after the messages, so that what can't be opened any more can't be restored either
+        const images = await findPreviewImages({ id });
         await prisma.file.delete({ where: { id } });
+        await deleteUnusedImages(images);
         return true;
     });
 };

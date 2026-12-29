@@ -1,6 +1,7 @@
 // Deleting moves things to the trash: nothing shows them any more, and everything can come back. On a real Postgres.
 import "./postgres.ts";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import type { AddressInfo } from "node:net";
 import { after, beforeEach, test } from "node:test";
 import { pg, prisma } from "./postgres.ts";
@@ -11,6 +12,7 @@ const { largeFile, newFolder, read, upload } = await import("./helpers.ts");
 const { emptyExpired } = await import("../src/modules/trash/trash.service.ts");
 const { nextPreview } = await import("../src/modules/jobs/worker.ts");
 const { env } = await import("../src/config/env.ts");
+const { globalStorageProvider } = await import("../src/modules/storage/storage.factory.ts");
 const app = (await import("../src/app.ts")).default;
 
 const server = app.listen(0, "127.0.0.1");
@@ -116,11 +118,13 @@ test("a folder goes into the trash and comes back with the files that were in it
     assert.deepEqual(listed.folders.map((f: any) => [f.name, f.fileCount, f.bytes]), [["Nightly", 2, 10]]);
     assert.deepEqual(listed.files, [], "its files are part of the folder's entry");
 
-    const again = await api("POST", "/folders", { name: "nightly", reuse: true });
-    assert.equal(again.status, 201, "a new folder can have the name");
+    assert.equal((await api("POST", "/folders", { name: "nightly", reuse: true })).status, 201, "a new folder can have the name");
     assert.equal((await api("POST", "/trash/restore", { files: [deletedBefore.id] })).body.code, "FOLDER_IN_TRASH");
 
-    assert.deepEqual((await api("POST", "/trash/restore", { folders: [folder.id] })).body.folders, [folder.id]);
+    const { folders } = (await api("POST", "/trash/restore", { folders: [folder.id] })).body;
+    assert.deepEqual(folders, [{ id: folder.id, name: "Nightly (2)", oldName: "Nightly" }]);
+    assert.equal((await api("POST", "/folders", { name: "nightly", reuse: true })).status, 200, "a name still means one folder");
+    assert.deepEqual((await api("POST", "/trash/restore", { folders: [folder.id] })).body.folders, [], "it is no longer in the trash");
     assert.ok((await read(kept.id)).equals(Buffer.from("kept")));
     assert.deepEqual((await trash()).files.map((f: any) => f.id), [deletedBefore.id], "what was deleted earlier stays in the trash");
 });
@@ -251,6 +255,80 @@ test("a file that an index adds to a folder in the trash comes back with the fol
     assert.equal((await api("GET", `/files/${file.id}`)).status, 404, "it doesn't look safe while its folder can be deleted");
     await api("POST", "/trash/restore", { folders: [folder.id] });
     assert.ok((await read(file.id)).equals(Buffer.from("a")));
+});
+
+test("files that an index adds are where their folder is, although the index says otherwise", async () => {
+    const folder = await newFolder("Restored since");
+    const files = await Promise.all(["first.txt", "second.txt", "own.txt"].map((name) => upload(name, Buffer.from(name), folder.id)));
+    await api("DELETE", `/files/${files[2].id}`);
+    await api("DELETE", `/folders/${folder.id}`);
+    const index = (await api("GET", "/index")).body;
+    await prisma.file.deleteMany();
+
+    // As when an import is interrupted, the folder is restored, and the import is started again
+    await api("POST", "/index", { ...index, files: index.files.filter((f: any) => f.id === files[0].id) });
+    await api("POST", "/trash/restore", { folders: [folder.id] });
+    await api("POST", "/index", index);
+    assert.deepEqual((await api("GET", `/folders/${folder.id}`)).body.files.map((f: any) => f.name).sort(), ["first.txt", "second.txt"]);
+    assert.deepEqual((await trash()).files.map((f: any) => f.id), [files[2].id], "what was deleted by itself is still in the trash");
+});
+
+test("a folder can be restored while an index is adding its files", async () => {
+    const folder = await newFolder("Busy");
+    for (const name of ["a.txt", "b.txt"]) await upload(name, Buffer.from(name), folder.id);
+    await api("DELETE", `/folders/${folder.id}`);
+    const index = (await api("GET", "/index")).body;
+    await prisma.file.deleteMany();
+    await prisma.folder.deleteMany();
+
+    const imported = api("POST", "/index", index);
+    while (!(await trash()).folders.length) await new Promise((resolve) => setTimeout(resolve, 1));
+    await api("POST", "/trash/restore", { folders: [folder.id] });
+    assert.equal((await imported).body.added.files, 2);
+    assert.equal((await api("GET", `/folders/${folder.id}`)).body.files.length, 2);
+    assert.deepEqual((await trash()).files, []);
+});
+
+test("an older index says how many of its files are no longer in Telegram", async () => {
+    const [gone, lost] = [await upload("gone.txt", Buffer.from("gone")), await upload("lost.txt", Buffer.from("lost"))];
+    const index = (await api("GET", "/index")).body;
+    await api("DELETE", `/files/${gone.id}?permanent=true`);
+    await prisma.file.delete({ where: { id: lost.id } });
+    const { added, missing } = (await api("POST", "/index", index)).body;
+    assert.deepEqual([added.files, missing], [2, 1]);
+});
+
+test("a file can be deleted for good from the trash by its ID", async () => {
+    const file = await upload("secret.txt", Buffer.from("secret"));
+    const before = tg.get("me")!.size;
+    await api("DELETE", `/files/${file.id}`);
+    assert.equal((await api("DELETE", `/files/${file.id}?permanent=true`)).status, 200);
+    assert.equal(tg.get("me")!.size, before - 1);
+    assert.equal((await api("DELETE", `/files/${file.id}?permanent=true`)).status, 404);
+});
+
+test("what Telegram has deleted can't be restored, even if the server stops right then", async () => {
+    const folder = await newFolder("Pictures");
+    const file = await upload("a.txt", Buffer.from("a"), folder.id);
+    fs.mkdirSync("uploads", { recursive: true });
+    fs.writeFileSync("uploads/thumb.webp", "image");
+    const images = { status: "COMPLETED" as const, thumbnailUrl: "uploads/thumb.webp" };
+    await prisma.filePreview.upsert({ where: { fileId: file.id }, create: { fileId: file.id, ...images }, update: images });
+    const thumbnail = async () => (await api("GET", `/files/${file.id}/preview/thumbnail`)).status;
+    assert.equal(await thumbnail(), 200);
+    await api("DELETE", `/folders/${folder.id}`);
+    assert.equal(await thumbnail(), 404, "the trash shows no pictures");
+
+    // The images go last, so stopping there leaves nothing that looks as if it could be restored
+    const original = globalStorageProvider.delete;
+    let left = -1;
+    globalStorageProvider.delete = async (url: string) => { left = await prisma.folder.count(); return original.call(globalStorageProvider, url); };
+    try {
+        assert.deepEqual((await api("DELETE", "/trash")).body, { deleted: 1, failed: 0 });
+    } finally {
+        globalStorageProvider.delete = original;
+    }
+    assert.deepEqual([left, fs.existsSync("uploads/thumb.webp")], [0, false]);
 });
 
 test("many files are restored at once, and two with one name both stay", async () => {

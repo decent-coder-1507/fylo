@@ -65,11 +65,11 @@ export const searchFilesController = async (req: Request, res: Response) => {
     }));
 };
 
-/** Moves a file to the trash, or deletes it for good right away if that is asked for. */
+/** Moves a file to the trash, or deletes it for good, from there too, if that is asked for. */
 export const deleteFileController = async (req: Request, res: Response) => {
     const id = req.params.id as string;
     const isPermanent = req.query.permanent === "true";
-    const found = isPermanent ? await deleteFileForever(id, { deletedAt: null }) : (await trashFiles([id])).files > 0;
+    const found = isPermanent ? await deleteFileForever(id, {}) : (await trashFiles([id])).files > 0;
     if (!found) throw new HttpError(404, "File not found");
     res.json({ success: true });
 };

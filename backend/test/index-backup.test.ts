@@ -14,6 +14,8 @@ const { env } = await import("../src/config/env.ts");
 const app = (await import("../src/app.ts")).default;
 
 const server = app.listen(0, "127.0.0.1");
+// Preparing a large vault takes longer than the usual 5 seconds, and a connection closed meanwhile fails the next request
+server.keepAliveTimeout = 60_000;
 await new Promise((resolve) => server.once("listening", resolve));
 after(async () => { server.close(); await pg.close(); });
 
@@ -49,10 +51,13 @@ test("a server with an empty database finds the backup in Telegram and rebuilds 
     await loseDatabase();
     assert.equal((await api("GET", "/backup")).body.newest, null);
     const [backup, ...others] = (await api("GET", "/backups")).body;
-    assert.deepEqual([backup.files, backup.encrypted, others.length], [1, false, 0]);
+    assert.deepEqual([backup.files, backup.encrypted, backup.fromThisDatabase, others.length], [1, false, false, 0]);
     assert.deepEqual((await api("POST", `/backups/${backup.id}/restore`, {})).body.added, { folders: 1, files: 1 });
     assert.ok((await read(file.id)).equals(data));
     assert.deepEqual((await api("POST", `/backups/${backup.id}/restore`, {})).body.added, { folders: 0, files: 0 }, "it can be repeated");
+
+    await api("POST", "/backup");
+    assert.deepEqual((await api("GET", "/backups")).body.map((b: any) => b.fromThisDatabase), [true, false], "a copy made since then is told apart");
 });
 
 test("with a password the backup can't be read without it", async () => {
